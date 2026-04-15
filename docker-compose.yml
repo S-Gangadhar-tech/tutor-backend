@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:15 # Using version 15 (very stable)
+    container_name: tutorlink_db
+    restart: always
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: tutorlink
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
