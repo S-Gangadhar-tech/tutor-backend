@@ -31,9 +31,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             @NonNull FilterChain filterChain
     ) throws ServletException, IOException {
 
-        // Skip auth endpoints
+        // Skip auth endpoints except those that require an active user session
         String path = request.getRequestURI();
-        if (path.startsWith("/api/v1/auth/")) {
+        if (path.startsWith("/api/v1/auth/") && !path.endsWith("/onboarding") && !path.endsWith("/logout")) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -49,12 +49,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             Claims claims = jwtService.validateToken(jwt);
-            String userId = claims.getSubject();
+            String email = claims.get("email", String.class);
             String role = claims.get("role", String.class);
 
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
-                            userId,
+                            email,
                             null,
                             List.of(new SimpleGrantedAuthority("ROLE_" + role))
                     );
