@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+.env
+postgres_data/
+docker-compose.yml
