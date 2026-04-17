@@ -28,7 +28,7 @@ public class User {
     @Column(name = "first_name", nullable = false)
     private String firstName;
 
-    @Column(name = "last_name", nullable = false)
+    @Column(name = "last_name")
     private String lastName;
 
     @Enumerated(EnumType.STRING)
@@ -40,6 +40,10 @@ public class User {
 
     @Column(name = "is_email_verified", nullable = false)
     private boolean isEmailVerified;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "verification_status")
+    private TutorVerificationStatus verificationStatus;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

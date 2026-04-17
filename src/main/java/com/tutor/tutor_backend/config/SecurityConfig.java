@@ -33,18 +33,24 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
 
                 // 3. Stateless session — no server-side sessions
-                .sessionManagement(session ->
-                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-                // 4. Route-level authorization
+                // 4. Route-level authorization — defense in depth
                 .authorizeHttpRequests(auth -> auth
-                        // Public auth endpoints
+                        // ── Public ──────────────────────────────────────────
                         .requestMatchers("/api/v1/auth/**").permitAll()
-                        // Health check / actuator (if added later)
-                        .requestMatchers("/actuator/**").permitAll()
-                        // Everything else requires authentication
-                        .anyRequest().authenticated()
-                )
+                        .requestMatchers("/actuator/health").permitAll()
+
+                        // ── Admin-only — STRICT: both URL + method level ────
+                        // Even if @PreAuthorize is bypassed, Spring Security
+                        // rejects any non-ADMIN JWT at the filter level.
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+
+                        // ── Teacher-only ────────────────────────────────────
+                        .requestMatchers("/api/v1/tutor/**").hasRole("TEACHER")
+
+                        // ── Everything else requires any authenticated user ──
+                        .anyRequest().authenticated())
 
                 // 5. Register JWT filter before Spring's default auth filter
                 .addFilterBefore(jwtAuthenticationFilter,
