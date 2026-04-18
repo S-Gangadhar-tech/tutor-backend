@@ -10,7 +10,6 @@ import com.tutor.tutor_backend.repository.TutorProfileRepository;
 import com.tutor.tutor_backend.repository.UserRepository;
 import com.tutor.tutor_backend.repository.VerificationSlotRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,7 +24,6 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class TutorVerificationService {
 
     private final UserRepository userRepository;
@@ -66,12 +64,7 @@ public class TutorVerificationService {
 
         tutorProfileRepository.save(profile);
 
-        log.info("[DB PERSISTENCE TEST] User: {}, Status Before: {}", tutor.getEmail(), tutor.getVerificationStatus());
-        tutor.setVerificationStatus(TutorVerificationStatus.AWAITING_SLOT_ALLOCATION);
         userRepository.saveAndFlush(tutor);
-        log.info("[DB PERSISTENCE TEST] User: {}, Status After: {}", tutor.getEmail(), tutor.getVerificationStatus());
-
-        log.info("Tutor {} submitted onboarding details and is awaiting slot allocation", tutorId);
     }
 
     @Transactional
@@ -101,8 +94,6 @@ public class TutorVerificationService {
 
         // Send email
         emailService.sendSlotAllocationEmail(tutor.getEmail(), frontendUrl);
-
-        log.info("Allocated {} slots for tutor {}", slots.size(), request.getTutorId());
     }
 
     public List<VerificationSlot> getAvailableSlotsForTutor(UUID tutorId) {
@@ -152,8 +143,6 @@ public class TutorVerificationService {
                 startTimeStr,
                 slot.getMeetingLink(),
                 slot.getMeetingPassword());
-
-        log.info("Tutor {} booked slot {}", tutorId, request.getSlotId());
     }
 
     @Transactional
@@ -178,8 +167,6 @@ public class TutorVerificationService {
 
         // Send confirmation email
         emailService.sendTutorVerifiedEmail(tutor.getEmail(), frontendUrl, tutor.getFirstName());
-
-        log.info("Tutor {} has been successfully verified", tutorId);
     }
 
     // ----------------------------------------------------------------
@@ -196,23 +183,6 @@ public class TutorVerificationService {
         Page<User> userPage = userRepository.findTutorsByStatusAndSearch(
                 Role.TEACHER, status, searchTerm, pageable);
 
-        // --- IDENTITY TRACE LOGS (Only for main list / page size > 1) ---
-        if (pageable.getPageSize() > 1) {
-            log.info("[IDENTITY TRACE] Teachers in DB query result: {}", userPage.getTotalElements());
-            userPage.getContent().forEach(u -> log.info(" > Tutor: {}, Status: {}, Role: {}", u.getEmail(),
-                    u.getVerificationStatus(), u.getRole()));
-        }
-        // ---------------------------
-
-        // --- DIAGNOSTIC LOGS (Only for main list / page size > 1) ---
-        if (pageable.getPageSize() > 1) {
-            long totalUsers = userRepository.count();
-            long totalTeachers = userRepository.countByRole(Role.TEACHER);
-            log.info("[DB HEALTH] Total Users: {}, Total Teachers: {}, Found in this query: {}",
-                    totalUsers, totalTeachers, userPage.getTotalElements());
-        }
-        // -----------------------
-
         return userPage.map(this::mapToAdminResponse);
     }
 
@@ -227,8 +197,6 @@ public class TutorVerificationService {
 
         tutor.setVerificationStatus(TutorVerificationStatus.REJECTED);
         userRepository.save(tutor);
-
-        log.info("Tutor {} has been rejected", tutorId);
     }
 
     private AdminTutorListResponse mapToAdminResponse(User tutor) {

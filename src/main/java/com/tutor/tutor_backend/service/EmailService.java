@@ -145,10 +145,8 @@ public class EmailService {
 
       HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
       restTemplate.postForEntity(BREVO_API_URL, request, String.class);
-
-      log.info("Email sent successfully to {}", toEmail);
     } catch (Exception e) {
-      log.error("Failed to send email to {}: {}", toEmail, e.getMessage());
+      log.error("Email failed: {}", e.getMessage());
       // Don't throw — email failure shouldn't block the auth flow
       // In production, consider a retry queue
     }

@@ -1,7 +1,6 @@
 package com.tutor.tutor_backend.interceptor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tutor.tutor_backend.dto.ApiResponse;
 import com.tutor.tutor_backend.service.RateLimitingService;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
@@ -11,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
+
+import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
@@ -44,8 +45,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setContentType("application/json");
             
-            ApiResponse<Void> apiResponse = ApiResponse.error("RATE_LIMIT_EXCEEDED", "Too many requests. Please try again later.");
-            response.getWriter().write(objectMapper.writeValueAsString(apiResponse));
+            Map<String, String> errorResponse = Map.of(
+                "error", "RATE_LIMIT_EXCEEDED",
+                "message", "Too many requests. Please try again later."
+            );
+            response.getWriter().write(objectMapper.writeValueAsString(errorResponse));
             return false;
         }
     }

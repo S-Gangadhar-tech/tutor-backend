@@ -6,7 +6,6 @@ import com.tutor.tutor_backend.entity.*;
 import com.tutor.tutor_backend.exception.*;
 import com.tutor.tutor_backend.repository.*;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,7 +18,6 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class AuthService {
 
     private final UserRepository userRepository;
@@ -38,7 +36,7 @@ public class AuthService {
     // ===================== REGISTER =====================
 
     @Transactional
-    public ApiResponse<MessageResponse> register(RegisterRequest request) {
+    public MessageResponse register(RegisterRequest request) {
         // 1. Check if email already exists
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new UserAlreadyExistsException("An account with this email already exists");
@@ -61,19 +59,14 @@ public class AuthService {
         String otp = generateOtp();
         saveVerificationToken(user, otp, TokenType.EMAIL_VERIFICATION, 5); // 5 minutes
 
-        // 4. Send OTP email
         emailService.sendOtpEmail(user.getEmail(), otp);
-
-        log.info("User registered: {}", user.getEmail());
-        return ApiResponse.success(
-                new MessageResponse("Registration successful. Please check your email for the verification code."),
-                "Registration successful");
+        return new MessageResponse("Registration successful. Please check your email for the verification code.");
     }
 
     // ===================== VERIFY EMAIL =====================
 
     @Transactional
-    public ApiResponse<AuthResponse> verifyEmail(VerifyEmailRequest request) {
+    public AuthResponse verifyEmail(VerifyEmailRequest request) {
         // 1. Find user
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new BadCredentialsException("User not found"));
@@ -99,12 +92,12 @@ public class AuthService {
         verificationTokenRepository.deleteByUserAndType(user, TokenType.EMAIL_VERIFICATION);
 
         // 5. Generate tokens and return
-        return ApiResponse.success(generateAuthResponse(user), "Email verified successfully");
+        return generateAuthResponse(user);
     }
 
     // ===================== LOGIN =====================
 
-    public ApiResponse<AuthResponse> login(LoginRequest request) {
+    public AuthResponse login(LoginRequest request) {
         // 1. Find user
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
@@ -121,13 +114,13 @@ public class AuthService {
         }
 
         // 4. Generate tokens and return
-        return ApiResponse.success(generateAuthResponse(user), "Login successful");
+        return generateAuthResponse(user);
     }
 
     // ===================== SOCIAL LOGIN =====================
 
     @Transactional
-    public ApiResponse<AuthResponse> socialLogin(SocialLoginRequest request) {
+    public AuthResponse socialLogin(SocialLoginRequest request) {
         // 1. Find or create user
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseGet(() -> {
@@ -143,13 +136,13 @@ public class AuthService {
                 });
 
         // 2. Generate tokens and return
-        return ApiResponse.success(generateAuthResponse(user), "Social login successful");
+        return generateAuthResponse(user);
     }
 
     // ===================== REFRESH TOKEN =====================
 
     @Transactional
-    public ApiResponse<AuthResponse> refreshToken(RefreshTokenRequest request) {
+    public AuthResponse refreshToken(RefreshTokenRequest request) {
         // 1. Find refresh token in DB
         RefreshToken storedToken = refreshTokenRepository
                 .findByToken(request.getRefreshToken())
@@ -166,20 +159,18 @@ public class AuthService {
 
         // 4. Generate new tokens
         User user = storedToken.getUser();
-        return ApiResponse.success(generateAuthResponse(user), "Token refreshed successfully");
+        return generateAuthResponse(user);
     }
 
     // ===================== FORGOT PASSWORD =====================
 
     @Transactional
-    public ApiResponse<MessageResponse> forgotPassword(ForgotPasswordRequest request) {
+    public MessageResponse forgotPassword(ForgotPasswordRequest request) {
         User user = userRepository.findByEmail(request.getEmail()).orElse(null);
 
         // Always return success to prevent email enumeration
         if (user == null) {
-            return ApiResponse.success(
-                    new MessageResponse("If an account exists with this email, a reset link has been sent."),
-                    "Request processed");
+            return new MessageResponse("If an account exists with this email, a reset link has been sent.");
         }
 
         // Generate reset token (UUID)
@@ -190,16 +181,13 @@ public class AuthService {
         String resetLink = frontendBaseUrl + "/reset-password?token=" + resetToken;
         emailService.sendPasswordResetEmail(user.getEmail(), resetLink);
 
-        log.info("Password reset requested for: {}", user.getEmail());
-        return ApiResponse.success(
-                new MessageResponse("If an account exists with this email, a reset link has been sent."),
-                "Request processed");
+        return new MessageResponse("If an account exists with this email, a reset link has been sent.");
     }
 
     // ===================== RESET PASSWORD =====================
 
     @Transactional
-    public ApiResponse<MessageResponse> resetPassword(ResetPasswordRequest request) {
+    public MessageResponse resetPassword(ResetPasswordRequest request) {
         // 1. Find and validate reset token
         VerificationToken verificationToken = verificationTokenRepository
                 .findByTokenAndType(request.getToken(), TokenType.PASSWORD_RESET)
@@ -217,32 +205,28 @@ public class AuthService {
         // 3. Revoke all refresh tokens (force logout everywhere)
         refreshTokenRepository.deleteByUser(user);
 
-        // 4. Clean up reset token
         verificationTokenRepository.deleteByUserAndType(user, TokenType.PASSWORD_RESET);
 
-        log.info("Password reset completed for: {}", user.getEmail());
-        return ApiResponse.success(
-                new MessageResponse("Password has been reset successfully. Please log in with your new password."),
-                "Password reset successful");
+        return new MessageResponse("Password has been reset successfully. Please log in with your new password.");
     }
 
     // ===================== LOGOUT =====================
 
     @Transactional
-    public ApiResponse<MessageResponse> logout(String refreshToken) {
+    public MessageResponse logout(String refreshToken) {
         refreshTokenRepository.deleteByToken(refreshToken);
-        return ApiResponse.success(new MessageResponse("Logged out successfully"), "Logout successful");
+        return new MessageResponse("Logged out successfully");
     }
 
     // ===================== RESEND OTP =====================
 
     @Transactional
-    public ApiResponse<MessageResponse> resendOtp(String email) {
+    public MessageResponse resendOtp(String email) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new BadCredentialsException("User not found"));
 
         if (user.isEmailVerified()) {
-            return ApiResponse.success(new MessageResponse("Email is already verified"), "Already verified");
+            return new MessageResponse("Email is already verified");
         }
 
         // Delete old OTPs
@@ -253,12 +237,11 @@ public class AuthService {
         saveVerificationToken(user, otp, TokenType.EMAIL_VERIFICATION, 5);
         emailService.sendOtpEmail(user.getEmail(), otp);
 
-        return ApiResponse.success(new MessageResponse("A new verification code has been sent to your email."),
-                "OTP resent");
+        return new MessageResponse("A new verification code has been sent to your email.");
     }
 
     @Transactional(readOnly = true)
-    public ApiResponse<UserDto> getCurrentUser() {
+    public UserDto getCurrentUser() {
         String email = com.tutor.tutor_backend.util.SecurityUtils.getCurrentUserEmail();
         if (email == null) {
             throw new BadCredentialsException("Authentication required");
@@ -278,14 +261,11 @@ public class AuthService {
                         user.getVerificationStatus() != null ? user.getVerificationStatus().name() : "NOT_STARTED")
                 .build();
 
-        log.info("[SESSION TRACE] User: {}, Role: {}, Status: {}", user.getEmail(), user.getRole(),
-                userDto.getVerificationStatus());
-
-        return ApiResponse.success(userDto, "User details retrieved successfully");
+        return userDto;
     }
 
     @Transactional
-    public ApiResponse<AuthResponse> completeOnboarding(String role) {
+    public AuthResponse completeOnboarding(String role) {
         // 1. Get current user from SecurityContext using Utility
         String email = com.tutor.tutor_backend.util.SecurityUtils.getCurrentUserEmail();
 
@@ -301,7 +281,7 @@ public class AuthService {
         userRepository.save(user);
 
         // 3. Generate new tokens (to update role in JWT)
-        return ApiResponse.success(generateAuthResponse(user), "Onboarding completed successfully");
+        return generateAuthResponse(user);
     }
 
     // ===================== HELPERS =====================

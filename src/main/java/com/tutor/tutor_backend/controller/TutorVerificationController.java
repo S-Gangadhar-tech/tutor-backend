@@ -1,7 +1,7 @@
 package com.tutor.tutor_backend.controller;
 
 import com.tutor.tutor_backend.dto.AdminTutorListResponse;
-import com.tutor.tutor_backend.dto.ApiResponse;
+import com.tutor.tutor_backend.dto.MessageResponse;
 import com.tutor.tutor_backend.dto.SlotAllocationRequest;
 import com.tutor.tutor_backend.dto.SlotBookingRequest;
 import com.tutor.tutor_backend.dto.TutorOnboardingRequest;
@@ -33,38 +33,38 @@ public class TutorVerificationController {
 
     @PostMapping("/tutor/onboarding")
     @PreAuthorize("hasRole('TEACHER')")
-    public ResponseEntity<ApiResponse<String>> submitOnboarding(
+    public ResponseEntity<MessageResponse> submitOnboarding(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @Valid @RequestBody TutorOnboardingRequest request) {
         
         tutorVerificationService.submitOnboardingDetails(userDetails.getId(), request);
-        return ResponseEntity.ok(ApiResponse.success("Onboarding details submitted successfully"));
+        return ResponseEntity.ok(new MessageResponse("Onboarding details submitted successfully"));
     }
 
     @GetMapping("/tutor/available-slots")
     @PreAuthorize("hasRole('TEACHER')")
-    public ResponseEntity<ApiResponse<List<VerificationSlot>>> getAvailableSlots(
+    public ResponseEntity<List<VerificationSlot>> getAvailableSlots(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         
         List<VerificationSlot> slots = tutorVerificationService.getAvailableSlotsForTutor(userDetails.getId());
-        return ResponseEntity.ok(ApiResponse.success(slots, "Available slots retrieved successfully"));
+        return ResponseEntity.ok(slots);
     }
 
     @PostMapping("/tutor/book-slot")
     @PreAuthorize("hasRole('TEACHER')")
-    public ResponseEntity<ApiResponse<String>> bookSlot(
+    public ResponseEntity<MessageResponse> bookSlot(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @Valid @RequestBody SlotBookingRequest request) {
         
         tutorVerificationService.bookSlot(userDetails.getId(), request);
-        return ResponseEntity.ok(ApiResponse.success("Slot booked successfully"));
+        return ResponseEntity.ok(new MessageResponse("Slot booked successfully"));
     }
 
     // --- Admin Endpoints ---
 
     @GetMapping("/admin/tutors")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<AdminTutorListResponse>>> getTutors(
+    public ResponseEntity<Page<AdminTutorListResponse>> getTutors(
             @RequestParam(required = false) String status,
             @RequestParam(required = false, defaultValue = "") String search,
             @RequestParam(defaultValue = "0") int page,
@@ -78,35 +78,33 @@ public class TutorVerificationController {
         Page<AdminTutorListResponse> result =
                 tutorVerificationService.getTutorsByStatus(statusEnum, search, pageable);
         
-        System.out.println("[DIAGNOSTIC] Admin Fetch Tutors - Status: " + status + ", Total Found: " + result.getTotalElements());
-        
-        return ResponseEntity.ok(ApiResponse.success(result, "Tutors retrieved successfully"));
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/admin/tutor/allocate-slots")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<String>> allocateSlots(
+    public ResponseEntity<MessageResponse> allocateSlots(
             @Valid @RequestBody SlotAllocationRequest request) {
 
         tutorVerificationService.allocateSlots(request);
-        return ResponseEntity.ok(ApiResponse.success("Slots allocated successfully"));
+        return ResponseEntity.ok(new MessageResponse("Slots allocated successfully"));
     }
 
     @PostMapping("/admin/tutor/{tutorId}/verify")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<String>> verifyTutor(
+    public ResponseEntity<MessageResponse> verifyTutor(
             @PathVariable UUID tutorId) {
 
         tutorVerificationService.verifyTutor(tutorId);
-        return ResponseEntity.ok(ApiResponse.success("Tutor verified successfully"));
+        return ResponseEntity.ok(new MessageResponse("Tutor verified successfully"));
     }
 
     @PostMapping("/admin/tutor/{tutorId}/reject")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<String>> rejectTutor(
+    public ResponseEntity<MessageResponse> rejectTutor(
             @PathVariable UUID tutorId) {
 
         tutorVerificationService.rejectTutor(tutorId);
-        return ResponseEntity.ok(ApiResponse.success("Tutor rejected successfully"));
+        return ResponseEntity.ok(new MessageResponse("Tutor rejected successfully"));
     }
 }
