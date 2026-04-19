@@ -25,17 +25,21 @@ public class TutorProfile {
     @JoinColumn(name = "user_id")
     private User user;
 
+    @Builder.Default
     @ElementCollection
     @CollectionTable(name = "tutor_subjects", joinColumns = @JoinColumn(name = "tutor_id"))
     @Column(name = "subject")
     private List<String> subjects = new ArrayList<>();
 
+    @Builder.Default
     @Column(name = "has_aadhar", nullable = false)
     private boolean hasAadhar = false;
 
+    @Builder.Default
     @Column(name = "has_mtech_cert", nullable = false)
     private boolean hasMTechCert = false;
 
+    @Builder.Default
     @Column(name = "has_teaching_eligibility_cert", nullable = false)
     private boolean hasTeachingEligibilityCert = false;
 
@@ -51,8 +55,25 @@ public class TutorProfile {
     @Column(name = "bio", length = 1000)
     private String bio;
 
+    @Column(name = "tagline")
+    private String tagline;
+
+    @Column(name = "experience_years")
+    private Integer experienceYears;
+
     @Column(name = "hourly_rate")
     private Double hourlyRate;
+
+    @Builder.Default
+    @Column(name = "average_rating")
+    private Double averageRating = 0.0;
+
+    @Builder.Default
+    @Column(name = "total_reviews")
+    private Integer totalReviews = 0;
+
+    @Column(name = "profile_image_url")
+    private String profileImageUrl;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
