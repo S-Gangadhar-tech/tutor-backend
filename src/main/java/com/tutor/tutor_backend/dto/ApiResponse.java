@@ -31,6 +31,10 @@ public class ApiResponse<T> {
                 .build();
     }
 
+    public static <T> ApiResponse<T> success(T data) {
+        return success(data, null);
+    }
+
     public static <T> ApiResponse<T> success(String message) {
         return success(null, message);
     }

@@ -19,9 +19,10 @@ public class RateLimitingService {
     }
 
     private Bucket newBucket(String key) {
-        // Allows 5 requests per minute maximum
-        Refill refill = Refill.intervally(5, Duration.ofMinutes(1));
-        Bandwidth limit = Bandwidth.classic(5, refill);
+        // Allows 100 requests per minute maximum (Industrial standard for dashboard
+        // burst capacity)
+        Refill refill = Refill.intervally(100, Duration.ofMinutes(1));
+        Bandwidth limit = Bandwidth.classic(100, refill);
         return Bucket.builder()
                 .addLimit(limit)
                 .build();

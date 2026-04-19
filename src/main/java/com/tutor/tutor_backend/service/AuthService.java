@@ -67,8 +67,7 @@ public class AuthService {
         log.info("User registered: {}", user.getEmail());
         return ApiResponse.success(
                 new MessageResponse("Registration successful. Please check your email for the verification code."),
-                "Registration successful"
-        );
+                "Registration successful");
     }
 
     // ===================== VERIFY EMAIL =====================
@@ -180,8 +179,7 @@ public class AuthService {
         if (user == null) {
             return ApiResponse.success(
                     new MessageResponse("If an account exists with this email, a reset link has been sent."),
-                    "Request processed"
-            );
+                    "Request processed");
         }
 
         // Generate reset token (UUID)
@@ -195,8 +193,7 @@ public class AuthService {
         log.info("Password reset requested for: {}", user.getEmail());
         return ApiResponse.success(
                 new MessageResponse("If an account exists with this email, a reset link has been sent."),
-                "Request processed"
-        );
+                "Request processed");
     }
 
     // ===================== RESET PASSWORD =====================
@@ -226,8 +223,7 @@ public class AuthService {
         log.info("Password reset completed for: {}", user.getEmail());
         return ApiResponse.success(
                 new MessageResponse("Password has been reset successfully. Please log in with your new password."),
-                "Password reset successful"
-        );
+                "Password reset successful");
     }
 
     // ===================== LOGOUT =====================
@@ -257,14 +253,42 @@ public class AuthService {
         saveVerificationToken(user, otp, TokenType.EMAIL_VERIFICATION, 5);
         emailService.sendOtpEmail(user.getEmail(), otp);
 
-        return ApiResponse.success(new MessageResponse("A new verification code has been sent to your email."), "OTP resent");
+        return ApiResponse.success(new MessageResponse("A new verification code has been sent to your email."),
+                "OTP resent");
+    }
+
+    @Transactional(readOnly = true)
+    public ApiResponse<UserDto> getCurrentUser() {
+        String email = com.tutor.tutor_backend.util.SecurityUtils.getCurrentUserEmail();
+        if (email == null) {
+            throw new BadCredentialsException("Authentication required");
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new BadCredentialsException("User not found"));
+
+        UserDto userDto = UserDto.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .firstName(user.getFirstName())
+                .lastName(user.getLastName())
+                .role(user.getRole().name())
+                .provider(user.getProvider())
+                .verificationStatus(
+                        user.getVerificationStatus() != null ? user.getVerificationStatus().name() : "NOT_STARTED")
+                .build();
+
+        log.info("[SESSION TRACE] User: {}, Role: {}, Status: {}", user.getEmail(), user.getRole(),
+                userDto.getVerificationStatus());
+
+        return ApiResponse.success(userDto, "User details retrieved successfully");
     }
 
     @Transactional
     public ApiResponse<AuthResponse> completeOnboarding(String role) {
         // 1. Get current user from SecurityContext using Utility
         String email = com.tutor.tutor_backend.util.SecurityUtils.getCurrentUserEmail();
-        
+
         if (email == null) {
             throw new BadCredentialsException("Authentication required");
         }
@@ -302,6 +326,8 @@ public class AuthService {
                 .lastName(user.getLastName())
                 .role(user.getRole().name())
                 .provider(user.getProvider())
+                .verificationStatus(
+                        user.getVerificationStatus() != null ? user.getVerificationStatus().name() : "NOT_STARTED")
                 .build();
 
         return AuthResponse.builder()
