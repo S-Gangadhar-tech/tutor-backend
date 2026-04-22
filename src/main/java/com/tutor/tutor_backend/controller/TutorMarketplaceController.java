@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -51,12 +52,14 @@ public class TutorMarketplaceController {
     }
 
     @GetMapping("/profile")
+    @PreAuthorize("hasRole('TEACHER')")
     public ResponseEntity<ApiResponse<MarketplaceTutorResponse>> getOwnProfile(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         return ResponseEntity.ok(ApiResponse.success(tutorMarketplaceService.getProfileByUserId(userDetails.getId())));
     }
 
     @PutMapping("/profile")
+    @PreAuthorize("hasRole('TEACHER')")
     @Transactional
     public ResponseEntity<ApiResponse<String>> updateProfile(
             @AuthenticationPrincipal CustomUserDetails userDetails,

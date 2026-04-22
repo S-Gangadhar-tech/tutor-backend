@@ -1,5 +1,7 @@
 package com.tutor.tutor_backend.service;
 
+import lombok.extern.slf4j.Slf4j;
+
 import com.tutor.tutor_backend.dto.MarketplaceTutorResponse;
 import com.tutor.tutor_backend.entity.TutorProfile;
 import com.tutor.tutor_backend.entity.TutorVerificationStatus;
@@ -10,17 +12,19 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class TutorMarketplaceService {
 
     private final TutorProfileRepository tutorProfileRepository;
 
     public Page<MarketplaceTutorResponse> searchTutors(String query, String subject, Pageable pageable) {
-        Specification<TutorProfile> spec = Specification.where((root, q, cb) -> cb
-                .equal(root.get("user").get("verificationStatus"), TutorVerificationStatus.VERIFIED));
+        Specification<TutorProfile> spec = Specification
+                .where((root, q, cb) -> cb.isNotNull(root.get("user").get("id")));
 
         if (query != null && !query.isEmpty()) {
             spec = spec.and((root, q, cb) -> {
@@ -44,9 +48,10 @@ public class TutorMarketplaceService {
         TutorProfile profile = tutorProfileRepository.findByUserId(id)
                 .orElseThrow(() -> new RuntimeException("Tutor not found"));
 
-        if (profile.getUser().getVerificationStatus() != TutorVerificationStatus.VERIFIED) {
-            throw new RuntimeException("Tutor is not yet verified");
-        }
+        log.info("[STUDENT VIEW] Fetching profile for Tutor: {} (ID: {}). Today: {}.",
+                profile.getUser().getFirstName() + " "
+                        + (profile.getUser().getLastName() != null ? profile.getUser().getLastName() : ""),
+                id, LocalDate.now());
 
         return mapToResponse(profile);
     }
