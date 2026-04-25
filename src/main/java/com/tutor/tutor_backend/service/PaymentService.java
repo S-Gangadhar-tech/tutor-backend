@@ -1,6 +1,7 @@
 package com.tutor.tutor_backend.service;
 
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -10,21 +11,22 @@ import java.util.UUID;
 public interface PaymentService {
 
     /**
-     * Initiate a payment for a booking.
+     * Create a payment order with the gateway.
      *
      * @param bookingId internal booking UUID
      * @param amount    amount to charge
      * @param currency  ISO 4217 currency code (e.g. "INR")
-     * @return a gateway-supplied payment/order ID to store on the booking
+     * @return a map with keys: orderId, amount, currency, keyId
      */
-    String initiatePayment(UUID bookingId, BigDecimal amount, String currency);
+    Map<String, Object> createOrder(UUID bookingId, BigDecimal amount, String currency);
 
     /**
      * Verify/capture a payment after the gateway redirects back.
-     * For the dummy impl this always returns true.
      *
+     * @param orderId   gateway order identifier
      * @param paymentId gateway payment identifier
+     * @param signature gateway-generated signature
      * @return true if verified successfully
      */
-    boolean verifyPayment(String paymentId);
+    boolean verifyPayment(String orderId, String paymentId, String signature);
 }

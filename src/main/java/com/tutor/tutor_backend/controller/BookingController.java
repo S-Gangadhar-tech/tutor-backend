@@ -156,19 +156,22 @@ public class BookingController {
                                 "Packages retrieved"));
         }
 
+        /**
+         * @deprecated Use POST /api/v1/payment/create-order + POST /api/v1/payment/verify instead.
+         * This endpoint is kept for backward compatibility but now redirects to the new payment flow.
+         */
         @PostMapping("/student/book")
         @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
-        public ResponseEntity<ApiResponse<SessionBookingResponse>> bookSlot(
+        public ResponseEntity<ApiResponse<CreateOrderResponse>> bookSlot(
                         @AuthenticationPrincipal CustomUserDetails userDetails,
                         @Valid @RequestBody BookSlotRequest request) {
 
-                log.info("\u001B[31m[BOOKING ATTEMPT] Student {} is hitting the bookSlot endpoint for slot {}\u001B[0m",
-                                userDetails.getId(),
-                                request.getSlotId());
+                log.info("[BOOKING] Student {} — redirecting to payment flow for slot {}",
+                                userDetails.getId(), request.getSlotId());
 
                 return ResponseEntity.ok(ApiResponse.success(
-                                bookingSystemService.bookSlot(userDetails.getId(), request),
-                                "Booking confirmed"));
+                                bookingSystemService.createBookingOrder(userDetails.getId(), request),
+                                "Order created — proceed to payment"));
         }
 
         @GetMapping("/student/bookings")

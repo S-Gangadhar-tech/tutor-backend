@@ -58,6 +58,7 @@ public class SecurityConfig {
 
                         // ── Student endpoints ───────────────────────────────
                         .requestMatchers("/api/v1/booking/student/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
+                        .requestMatchers("/api/v1/payment/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
 
                         // ── Everything else requires any authenticated user ──
                         .anyRequest().authenticated())

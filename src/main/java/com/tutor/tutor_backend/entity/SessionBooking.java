@@ -41,9 +41,17 @@ public class SessionBooking {
     @Column(name = "payment_status", nullable = false)
     private PaymentStatus paymentStatus = PaymentStatus.PENDING;
 
-    /** Will hold Razorpay payment/order ID once integrated */
+    /** Will hold Razorpay payment ID */
     @Column(name = "payment_id")
     private String paymentId;
+
+    /** Razorpay order ID — created before checkout */
+    @Column(name = "razorpay_order_id")
+    private String razorpayOrderId;
+
+    /** Razorpay signature — used for verification */
+    @Column(name = "razorpay_signature")
+    private String razorpaySignature;
 
     @Column(name = "amount_paid", precision = 10, scale = 2)
     private BigDecimal amountPaid;

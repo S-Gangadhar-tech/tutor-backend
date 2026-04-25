@@ -4,11 +4,13 @@ import com.tutor.tutor_backend.dto.*;
 import com.tutor.tutor_backend.entity.*;
 import com.tutor.tutor_backend.exception.ResourceNotFoundException;
 import com.tutor.tutor_backend.repository.*;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -26,6 +28,7 @@ public class BookingSystemService {
     private final SessionSlotRepository slotRepository;
     private final SessionBookingRepository bookingRepository;
     private final PaymentService paymentService;
+    private final TutorProfileRepository tutorProfileRepository;
 
     // ─────────────────────────────────────────────
     // AVAILABILITY
@@ -287,8 +290,13 @@ public class BookingSystemService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * STEP 1: Reserve slot + create Razorpay order.
+     * The slot is marked BOOKED immediately to prevent double-booking.
+     * Booking stays in PENDING state until payment is verified.
+     */
     @Transactional
-    public SessionBookingResponse bookSlot(UUID studentId, BookSlotRequest request) {
+    public CreateOrderResponse createBookingOrder(UUID studentId, BookSlotRequest request) {
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
@@ -305,33 +313,93 @@ public class BookingSystemService {
                     .orElseThrow(() -> new ResourceNotFoundException("Package not found"));
         }
 
-        // Mark slot as booked
+        // Mark slot as booked immediately to prevent double-booking
         slot.setStatus(SessionSlot.SlotStatus.BOOKED);
         slotRepository.save(slot);
 
-        // Create booking record
+        // Determine session price:
+        //   - If a package is selected → use package price
+        //   - Otherwise → use the tutor's hourly rate as the base per-session price
+        BigDecimal sessionPrice;
+        if (pkg != null) {
+            sessionPrice = pkg.getPrice();
+        } else {
+            TutorProfile tutorProfile = tutorProfileRepository.findByUserId(slot.getTutor().getId())
+                    .orElse(null);
+            Double hourlyRate = tutorProfile != null ? tutorProfile.getHourlyRate() : null;
+            sessionPrice = (hourlyRate != null && hourlyRate > 0)
+                    ? BigDecimal.valueOf(hourlyRate)
+                    : BigDecimal.ONE; // fallback minimum ₹1
+        }
+
+        // Create booking record in PENDING state
         SessionBooking booking = SessionBooking.builder()
                 .slot(slot)
                 .student(student)
                 .pkg(pkg)
                 .paymentStatus(SessionBooking.PaymentStatus.PENDING)
-                .amountPaid(pkg != null ? pkg.getPrice() : null)
+                .amountPaid(sessionPrice)
                 .build();
         booking = bookingRepository.save(booking);
 
-        // Process dummy payment
-        String paymentId = paymentService.initiatePayment(
-                booking.getId(),
-                booking.getAmountPaid() != null ? booking.getAmountPaid() : java.math.BigDecimal.ZERO,
-                "INR");
+        // Create Razorpay order
+        BigDecimal amount = booking.getAmountPaid();
 
-        boolean verified = paymentService.verifyPayment(paymentId);
-        booking.setPaymentId(paymentId);
-        booking.setPaymentStatus(verified ? SessionBooking.PaymentStatus.SUCCESS : SessionBooking.PaymentStatus.FAILED);
+        java.util.Map<String, Object> orderData = paymentService.createOrder(
+                booking.getId(), amount, "INR");
+
+        // Store the Razorpay order ID on the booking
+        String razorpayOrderId = (String) orderData.get("orderId");
+        booking.setRazorpayOrderId(razorpayOrderId);
+        bookingRepository.save(booking);
+
+        log.info("Student {} created order {} for slot {} — awaiting payment",
+                studentId, razorpayOrderId, slot.getId());
+
+        return CreateOrderResponse.builder()
+                .bookingId(booking.getId())
+                .razorpayOrderId(razorpayOrderId)
+                .amount((int) orderData.get("amount"))
+                .currency((String) orderData.get("currency"))
+                .keyId((String) orderData.get("keyId"))
+                .build();
+    }
+
+    /**
+     * STEP 2: Verify Razorpay payment signature and finalize the booking.
+     */
+    @Transactional
+    public SessionBookingResponse confirmBookingPayment(VerifyPaymentRequest request) {
+        SessionBooking booking = bookingRepository.findById(request.getBookingId())
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+
+        if (booking.getPaymentStatus() != SessionBooking.PaymentStatus.PENDING) {
+            throw new IllegalStateException("This booking has already been processed");
+        }
+
+        boolean verified = paymentService.verifyPayment(
+                request.getRazorpayOrderId(),
+                request.getRazorpayPaymentId(),
+                request.getRazorpaySignature());
+
+        booking.setPaymentId(request.getRazorpayPaymentId());
+        booking.setRazorpaySignature(request.getRazorpaySignature());
+
+        if (verified) {
+            booking.setPaymentStatus(SessionBooking.PaymentStatus.SUCCESS);
+            log.info("Payment verified for booking {} — payment ID: {}",
+                    booking.getId(), request.getRazorpayPaymentId());
+        } else {
+            booking.setPaymentStatus(SessionBooking.PaymentStatus.FAILED);
+            // Release the slot back to available
+            SessionSlot slot = booking.getSlot();
+            slot.setStatus(SessionSlot.SlotStatus.AVAILABLE);
+            slotRepository.save(slot);
+            log.warn("Payment verification FAILED for booking {} — slot released",
+                    booking.getId());
+        }
+
         booking = bookingRepository.save(booking);
-
-        log.info("Student {} booked slot {} — payment {} ({})", studentId, slot.getId(), paymentId,
-                booking.getPaymentStatus());
         return toBookingResponse(booking);
     }
 
