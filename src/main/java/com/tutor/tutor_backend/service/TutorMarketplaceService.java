@@ -62,7 +62,7 @@ public class TutorMarketplaceService {
         return mapToResponse(profile);
     }
 
-    private MarketplaceTutorResponse mapToResponse(TutorProfile p) {
+    public MarketplaceTutorResponse mapToResponse(TutorProfile p) {
         return MarketplaceTutorResponse.builder()
                 .id(p.getUser().getId())
                 .firstName(p.getUser().getFirstName())

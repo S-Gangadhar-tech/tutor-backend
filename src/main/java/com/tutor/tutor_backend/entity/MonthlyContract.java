@@ -4,20 +4,23 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
-@Table(name = "session_bookings")
+@Table(name = "monthly_contracts")
 @Getter
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class SessionBooking {
+public class MonthlyContract {
 
-    public enum PaymentStatus {
-        PENDING, SUCCESS, FAILED
+    public enum ContractStatus {
+        PENDING_PAYMENT, ACTIVE, COMPLETED, CANCELLED, REFUND_REQUESTED, REPLACEMENT_REQUESTED
     }
 
     @Id
@@ -25,36 +28,43 @@ public class SessionBooking {
     private UUID id;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "slot_id", nullable = false)
-    private SessionSlot slot;
+    @JoinColumn(name = "tutor_id", nullable = false)
+    private User tutor;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "student_id", nullable = false)
     private User student;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "package_id")
-    private TutorPackage pkg;
+    @Column(name = "subject")
+    private String subject;
+
+    @Column(name = "monthly_fee", nullable = false, precision = 10, scale = 2)
+    private BigDecimal monthlyFee;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
-    @Column(name = "payment_status", nullable = false)
-    private PaymentStatus paymentStatus = PaymentStatus.PENDING;
+    @Column(name = "status", nullable = false)
+    private ContractStatus status = ContractStatus.PENDING_PAYMENT;
 
-    /** Will hold Razorpay payment ID */
+    @Column(name = "start_date", nullable = false)
+    private LocalDate startDate;
+
+    @Column(name = "end_date", nullable = false)
+    private LocalDate endDate;
+
+    /** Razorpay fields */
     @Column(name = "payment_id")
     private String paymentId;
 
-    /** Razorpay order ID — created before checkout */
     @Column(name = "razorpay_order_id")
     private String razorpayOrderId;
 
-    /** Razorpay signature — used for verification */
     @Column(name = "razorpay_signature")
     private String razorpaySignature;
 
-    @Column(name = "amount_paid", precision = 10, scale = 2)
-    private BigDecimal amountPaid;
+    @Builder.Default
+    @OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<ContractSchedule> schedules = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -71,5 +81,10 @@ public class SessionBooking {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+    }
+
+    public void addSchedule(ContractSchedule schedule) {
+        schedules.add(schedule);
+        schedule.setContract(this);
     }
 }

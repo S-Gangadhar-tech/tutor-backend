@@ -11,9 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -24,21 +26,19 @@ public class BookingSystemService {
 
     private final UserRepository userRepository;
     private final TutorAvailabilityRepository availabilityRepository;
-    private final TutorPackageRepository packageRepository;
-    private final SessionSlotRepository slotRepository;
-    private final SessionBookingRepository bookingRepository;
+    private final MonthlyContractRepository contractRepository;
+    private final ContractScheduleRepository scheduleRepository;
     private final PaymentService paymentService;
     private final TutorProfileRepository tutorProfileRepository;
 
     // ─────────────────────────────────────────────
-    // AVAILABILITY
+    // TUTOR AVAILABILITY (Base Templates)
     // ─────────────────────────────────────────────
 
     @Transactional
     public List<AvailabilityResponse> setAvailability(UUID tutorId, List<AvailabilityRequest> requests) {
         User tutor = getTutor(tutorId);
 
-        // 1. Replace existing availability template
         availabilityRepository.deleteByTutor(tutor);
 
         log.info("[SCHEDULE UPDATE] Tutor {} is saving availability. Incoming requests: {}", tutorId, requests);
@@ -54,19 +54,6 @@ public class BookingSystemService {
             return availabilityRepository.save(av);
         }).collect(Collectors.toList());
 
-        log.info("Tutor {} set {} availability day(s)", tutorId, saved.size());
-
-        // 2. Smart Sync: Refresh slots for the next 14 days
-        LocalDate now = LocalDate.now();
-        LocalDate end = now.plusDays(14);
-
-        // Remove only unbooked (AVAILABLE) slots in this range
-        slotRepository.deleteByTutorAndStatusAndSlotDateBetween(
-                tutor, SessionSlot.SlotStatus.AVAILABLE, now, end);
-
-        // Regenerate based on new availability
-        generateSlotsInternal(tutor, saved, now, end, 60);
-
         return saved.stream().map(this::toAvailabilityResponse).collect(Collectors.toList());
     }
 
@@ -78,343 +65,255 @@ public class BookingSystemService {
     }
 
     // ─────────────────────────────────────────────
-    // SLOT GENERATION
+    // AVAILABILITY ENGINE (Student Facing)
+    // ─────────────────────────────────────────────
+
+    /**
+     * Calculates the actual available recurring slots for a tutor.
+     * Base Availability MINUS Active Contracts.
+     */
+    public List<WeeklyAvailabilityResponse> getStudentAvailableSchedules(UUID tutorId) {
+        User tutor = getTutor(tutorId);
+        
+        // 1. Get base availability template
+        List<TutorAvailability> baseAvailability = availabilityRepository.findByTutorAndIsActiveTrue(tutor);
+        
+        // 2. Get active contracts for this tutor
+        List<MonthlyContract> activeContracts = contractRepository.findByTutorAndStatus(tutor, MonthlyContract.ContractStatus.ACTIVE);
+        
+        List<WeeklyAvailabilityResponse> result = new ArrayList<>();
+        
+        // 3. For every hour block in base availability, check for collisions
+        for (TutorAvailability av : baseAvailability) {
+            java.time.LocalTime current = av.getStartTime();
+            
+            while (current.isBefore(av.getEndTime())) {
+                java.time.LocalTime next = current.plusHours(1);
+                
+                boolean isTaken = false;
+                for (MonthlyContract contract : activeContracts) {
+                    for (ContractSchedule sch : contract.getSchedules()) {
+                        if (sch.getDayOfWeek() == av.getDayOfWeek() && 
+                            sch.getStartTime().equals(current)) {
+                            isTaken = true;
+                            break;
+                        }
+                    }
+                    if (isTaken) break;
+                }
+                
+                result.add(WeeklyAvailabilityResponse.builder()
+                        .dayOfWeek(av.getDayOfWeek())
+                        .startTime(current)
+                        .endTime(next)
+                        .isAvailable(!isTaken)
+                        .build());
+                        
+                current = next;
+            }
+        }
+        return result;
+    }
+
+    // ─────────────────────────────────────────────
+    // MONTHLY CONTRACT CREATION (Booking)
     // ─────────────────────────────────────────────
 
     @Transactional
-    public List<TutorSlotResponse> generateSlots(UUID tutorId, SlotGenerationRequest request) {
-        User tutor = getTutor(tutorId);
-        List<TutorAvailability> availability = availabilityRepository.findByTutorAndIsActiveTrue(tutor);
+    public CreateOrderResponse createMonthlyContractOrder(UUID studentId, MonthlyContractRequest request) {
+        User student = userRepository.findById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        User tutor = getTutor(request.getTutorId());
 
-        if (availability.isEmpty()) {
-            throw new IllegalStateException("No active availability set. Please configure your weekly schedule first.");
+        if (request.getSchedules() == null || request.getSchedules().isEmpty()) {
+            throw new IllegalArgumentException("You must select at least one schedule.");
         }
 
-        int created = generateSlotsInternal(
-                tutor,
-                availability,
-                request.getFromDate(),
-                request.getToDate(),
-                request.getSlotDurationMinutes() != null ? request.getSlotDurationMinutes() : 60);
-
-        log.info("Manually generated {} slots for tutor {} from {} to {}", created, tutorId, request.getFromDate(),
-                request.getToDate());
-        return getTutorSlots(tutorId);
-    }
-
-    private int generateSlotsInternal(User tutor, List<TutorAvailability> availability, LocalDate from, LocalDate to,
-            int duration) {
-        if (duration <= 0)
-            duration = 60; // Safety guard
-        int created = 0;
-        LocalDate current = from;
-
-        while (!current.isAfter(to)) {
-            LocalDate date = current;
-            for (TutorAvailability av : availability) {
-                if (av.getDayOfWeek() == date.getDayOfWeek()) {
-                    log.info("[SLOT GEN MATCH] Found match for Date: {}! Pattern: {} to {}",
-                            date, av.getStartTime(), av.getEndTime());
-                    java.time.LocalTime slotStart = av.getStartTime();
-                    java.time.LocalTime windowEnd = av.getEndTime();
-
-                    while (true) {
-                        java.time.LocalTime slotEnd = slotStart.plusMinutes(duration);
-
-                        // If slot wraps around to next day or exceeds availability window, stop
-                        if (slotEnd.isBefore(slotStart) || slotEnd.isAfter(windowEnd)) {
-                            break;
-                        }
-
-                        // Avoid duplicate slots
-                        boolean exists = slotRepository.existsByTutorAndSlotDateAndStartTime(tutor, date, slotStart);
-                        if (!exists) {
-                            SessionSlot slot = SessionSlot.builder()
-                                    .tutor(tutor)
-                                    .slotDate(date)
-                                    .startTime(slotStart)
-                                    .endTime(slotEnd)
-                                    .status(SessionSlot.SlotStatus.AVAILABLE)
-                                    .build();
-                            slotRepository.save(slot);
-                            created++;
-                        }
-                        slotStart = slotEnd;
+        // 1. Validate Collisions
+        List<MonthlyContract> activeTutorContracts = contractRepository.findByTutorAndStatus(tutor, MonthlyContract.ContractStatus.ACTIVE);
+        List<MonthlyContract> activeStudentContracts = contractRepository.findByStudentAndStatus(student, MonthlyContract.ContractStatus.ACTIVE);
+        
+        for (MonthlyContractRequest.ScheduleItem reqSch : request.getSchedules()) {
+            // Check Tutor Collision
+            for (MonthlyContract c : activeTutorContracts) {
+                for (ContractSchedule sch : c.getSchedules()) {
+                    if (sch.getDayOfWeek() == reqSch.getDayOfWeek() && sch.getStartTime().equals(reqSch.getStartTime())) {
+                        throw new IllegalStateException("Tutor is already booked on " + reqSch.getDayOfWeek() + " at " + reqSch.getStartTime());
                     }
                 }
             }
-            current = current.plusDays(1);
-        }
-        log.info("[SLOT GEN COMPLETED] Generated {} new slots for Tutor: {}", created, tutor.getEmail());
-        return created;
-    }
-
-    @Transactional
-    public TutorSlotResponse addManualSlot(UUID tutorId, ManualSlotRequest request) {
-        User tutor = getTutor(tutorId);
-
-        boolean exists = slotRepository.existsByTutorAndSlotDateAndStartTime(
-                tutor, request.getSlotDate(), request.getStartTime());
-        if (exists) {
-            throw new IllegalStateException("A slot already exists at this date and time.");
+            // Check Student Collision
+            for (MonthlyContract c : activeStudentContracts) {
+                for (ContractSchedule sch : c.getSchedules()) {
+                    if (sch.getDayOfWeek() == reqSch.getDayOfWeek() && sch.getStartTime().equals(reqSch.getStartTime())) {
+                        throw new IllegalStateException("You already have a class scheduled on " + reqSch.getDayOfWeek() + " at " + reqSch.getStartTime());
+                    }
+                }
+            }
         }
 
-        SessionSlot slot = SessionSlot.builder()
+        // 2. Calculate Pricing (Sessions per week * 4 weeks * hourlyRate)
+        int sessionsPerWeek = request.getSchedules().size();
+        int totalSessions = sessionsPerWeek * 4;
+        
+        TutorProfile tutorProfile = tutorProfileRepository.findById(tutor.getId()).orElse(null);
+        BigDecimal hourlyRate = tutorProfile != null && tutorProfile.getHourlyRate() != null 
+                ? BigDecimal.valueOf(tutorProfile.getHourlyRate()) 
+                : BigDecimal.valueOf(500); // Default fallback
+                
+        BigDecimal totalMonthlyFee = hourlyRate.multiply(BigDecimal.valueOf(totalSessions));
+
+        // 3. Create Pending Contract
+        LocalDate startDate = LocalDate.now();
+        LocalDate endDate = startDate.plusDays(30);
+
+        MonthlyContract contract = MonthlyContract.builder()
                 .tutor(tutor)
-                .slotDate(request.getSlotDate())
-                .startTime(request.getStartTime())
-                .endTime(request.getEndTime())
-                .status(SessionSlot.SlotStatus.AVAILABLE)
-                .build();
-
-        slot = slotRepository.save(slot);
-        log.info("Tutor {} added manual slot on {}", tutorId, request.getSlotDate());
-        return toTutorSlotResponse(slot, null);
-    }
-
-    @Transactional
-    public void deleteSlot(UUID tutorId, UUID slotId) {
-        SessionSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResourceNotFoundException("Slot not found"));
-
-        if (!slot.getTutor().getId().equals(tutorId)) {
-            throw new IllegalStateException("Slot does not belong to this tutor");
-        }
-        if (slot.getStatus() == SessionSlot.SlotStatus.BOOKED) {
-            throw new IllegalStateException("Cannot delete a booked slot");
-        }
-
-        slotRepository.delete(slot);
-        log.info("Tutor {} deleted slot {}", tutorId, slotId);
-    }
-
-    public List<TutorSlotResponse> getTutorSlots(UUID tutorId) {
-        User tutor = getTutor(tutorId);
-        return slotRepository.findByTutorOrderBySlotDateAscStartTimeAsc(tutor).stream()
-                .map(slot -> {
-                    SessionBooking booking = bookingRepository.findBySlot(slot).orElse(null);
-                    return toTutorSlotResponse(slot, booking);
-                })
-                .collect(Collectors.toList());
-    }
-
-    // ─────────────────────────────────────────────
-    // PACKAGES
-    // ─────────────────────────────────────────────
-
-    @Transactional
-    public TutorPackageResponse createPackage(UUID tutorId, PackageRequest request) {
-        User tutor = getTutor(tutorId);
-        TutorPackage pkg = TutorPackage.builder()
-                .tutor(tutor)
-                .name(request.getName())
-                .description(request.getDescription())
-                .price(request.getPrice())
-                .sessions(request.getSessions() != null ? request.getSessions() : 1)
-                .isActive(true)
-                .build();
-        pkg = packageRepository.save(pkg);
-        log.info("Tutor {} created package '{}'", tutorId, pkg.getName());
-        return toPackageResponse(pkg);
-    }
-
-    @Transactional
-    public TutorPackageResponse updatePackage(UUID tutorId, UUID packageId, PackageRequest request) {
-        TutorPackage pkg = packageRepository.findById(packageId)
-                .orElseThrow(() -> new ResourceNotFoundException("Package not found"));
-
-        if (!pkg.getTutor().getId().equals(tutorId)) {
-            throw new IllegalStateException("Package does not belong to this tutor");
-        }
-
-        pkg.setName(request.getName());
-        pkg.setDescription(request.getDescription());
-        pkg.setPrice(request.getPrice());
-        if (request.getSessions() != null)
-            pkg.setSessions(request.getSessions());
-
-        return toPackageResponse(packageRepository.save(pkg));
-    }
-
-    @Transactional
-    public void deletePackage(UUID tutorId, UUID packageId) {
-        TutorPackage pkg = packageRepository.findById(packageId)
-                .orElseThrow(() -> new ResourceNotFoundException("Package not found"));
-
-        if (!pkg.getTutor().getId().equals(tutorId)) {
-            throw new IllegalStateException("Package does not belong to this tutor");
-        }
-        pkg.setActive(false);
-        packageRepository.save(pkg);
-    }
-
-    public List<TutorPackageResponse> getPackagesByTutor(UUID tutorId) {
-        User tutor = getTutor(tutorId);
-        return packageRepository.findByTutor(tutor).stream()
-                .map(this::toPackageResponse)
-                .collect(Collectors.toList());
-    }
-
-    // ─────────────────────────────────────────────
-    // STUDENT-FACING
-    // ─────────────────────────────────────────────
-
-    public List<SessionSlotResponse> getPublicAvailableSlots(UUID tutorId) {
-        User tutor = getTutor(tutorId);
-        List<SessionSlot> availableSlots = slotRepository.findAvailableByTutorId(
-                tutorId, LocalDate.now(), SessionSlot.SlotStatus.AVAILABLE);
-
-        log.info(
-                "[STUDENT VIEW] Student is fetching slots for Tutor: {} (ID: {}). Today: {}. Found {} available slots.",
-                tutor.getFirstName() + " " + (tutor.getLastName() != null ? tutor.getLastName() : ""),
-                tutorId, LocalDate.now(), availableSlots.size());
-
-        return availableSlots.stream()
-                .map(slot -> SessionSlotResponse.builder()
-                        .id(slot.getId())
-                        .tutorId(tutor.getId())
-                        .tutorName(
-                                tutor.getFirstName() + (tutor.getLastName() != null ? " " + tutor.getLastName() : ""))
-                        .slotDate(slot.getSlotDate())
-                        .startTime(slot.getStartTime())
-                        .endTime(slot.getEndTime())
-                        .status(slot.getStatus().name())
-                        .build())
-                .collect(Collectors.toList());
-    }
-
-    public List<TutorPackageResponse> getPublicPackages(UUID tutorId) {
-        User tutor = getTutor(tutorId);
-        return packageRepository.findByTutorAndIsActiveTrue(tutor).stream()
-                .map(this::toPackageResponse)
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * STEP 1: Reserve slot + create Razorpay order.
-     * The slot is marked BOOKED immediately to prevent double-booking.
-     * Booking stays in PENDING state until payment is verified.
-     */
-    @Transactional
-    public CreateOrderResponse createBookingOrder(UUID studentId, BookSlotRequest request) {
-        User student = userRepository.findById(studentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
-
-        SessionSlot slot = slotRepository.findById(request.getSlotId())
-                .orElseThrow(() -> new ResourceNotFoundException("Slot not found"));
-
-        if (slot.getStatus() != SessionSlot.SlotStatus.AVAILABLE) {
-            throw new IllegalStateException("This slot is no longer available");
-        }
-
-        TutorPackage pkg = null;
-        if (request.getPackageId() != null) {
-            pkg = packageRepository.findById(request.getPackageId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Package not found"));
-        }
-
-        // Mark slot as booked immediately to prevent double-booking
-        slot.setStatus(SessionSlot.SlotStatus.BOOKED);
-        slotRepository.save(slot);
-
-        // Determine session price:
-        //   - If a package is selected → use package price
-        //   - Otherwise → use the tutor's hourly rate as the base per-session price
-        BigDecimal sessionPrice;
-        if (pkg != null) {
-            sessionPrice = pkg.getPrice();
-        } else {
-            TutorProfile tutorProfile = tutorProfileRepository.findByUserId(slot.getTutor().getId())
-                    .orElse(null);
-            Double hourlyRate = tutorProfile != null ? tutorProfile.getHourlyRate() : null;
-            sessionPrice = (hourlyRate != null && hourlyRate > 0)
-                    ? BigDecimal.valueOf(hourlyRate)
-                    : BigDecimal.ONE; // fallback minimum ₹1
-        }
-
-        // Create booking record in PENDING state
-        SessionBooking booking = SessionBooking.builder()
-                .slot(slot)
                 .student(student)
-                .pkg(pkg)
-                .paymentStatus(SessionBooking.PaymentStatus.PENDING)
-                .amountPaid(sessionPrice)
+                .subject("Monthly Tuition")
+                .monthlyFee(totalMonthlyFee)
+                .status(MonthlyContract.ContractStatus.PENDING_PAYMENT)
+                .startDate(startDate)
+                .endDate(endDate)
                 .build();
-        booking = bookingRepository.save(booking);
 
-        // Create Razorpay order
-        BigDecimal amount = booking.getAmountPaid();
+        for (MonthlyContractRequest.ScheduleItem reqSch : request.getSchedules()) {
+            ContractSchedule sch = ContractSchedule.builder()
+                    .dayOfWeek(reqSch.getDayOfWeek())
+                    .startTime(reqSch.getStartTime())
+                    .endTime(reqSch.getEndTime())
+                    .build();
+            contract.addSchedule(sch);
+        }
 
-        java.util.Map<String, Object> orderData = paymentService.createOrder(
-                booking.getId(), amount, "INR");
+        contract = contractRepository.save(contract);
 
-        // Store the Razorpay order ID on the booking
-        String razorpayOrderId = (String) orderData.get("orderId");
-        booking.setRazorpayOrderId(razorpayOrderId);
-        bookingRepository.save(booking);
-
-        log.info("Student {} created order {} for slot {} — awaiting payment",
-                studentId, razorpayOrderId, slot.getId());
+        // 4. Generate Razorpay Order
+        Map<String, Object> orderDetails = paymentService.createOrder(contract.getId(), totalMonthlyFee, "INR");
+        contract.setRazorpayOrderId((String) orderDetails.get("orderId"));
+        contractRepository.save(contract);
 
         return CreateOrderResponse.builder()
-                .bookingId(booking.getId())
-                .razorpayOrderId(razorpayOrderId)
-                .amount((int) orderData.get("amount"))
-                .currency((String) orderData.get("currency"))
-                .keyId((String) orderData.get("keyId"))
+                .bookingId(contract.getId())
+                .razorpayOrderId((String) orderDetails.get("orderId"))
+                .amount(((Integer) orderDetails.get("amount")))
+                .currency("INR")
+                .keyId((String) orderDetails.get("keyId"))
                 .build();
     }
 
-    /**
-     * STEP 2: Verify Razorpay payment signature and finalize the booking.
-     */
+    // ─────────────────────────────────────────────
+    // PAYMENT VERIFICATION
+    // ─────────────────────────────────────────────
+
     @Transactional
-    public SessionBookingResponse confirmBookingPayment(VerifyPaymentRequest request) {
-        SessionBooking booking = bookingRepository.findById(request.getBookingId())
-                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+    public MonthlyContractResponse verifyPayment(VerifyPaymentRequest request) {
+        MonthlyContract contract = contractRepository.findByRazorpayOrderId(request.getRazorpayOrderId())
+                .orElseThrow(() -> new ResourceNotFoundException("Contract order not found"));
 
-        if (booking.getPaymentStatus() != SessionBooking.PaymentStatus.PENDING) {
-            throw new IllegalStateException("This booking has already been processed");
-        }
-
-        boolean verified = paymentService.verifyPayment(
+        boolean isValid = paymentService.verifyPayment(
                 request.getRazorpayOrderId(),
                 request.getRazorpayPaymentId(),
                 request.getRazorpaySignature());
 
-        booking.setPaymentId(request.getRazorpayPaymentId());
-        booking.setRazorpaySignature(request.getRazorpaySignature());
-
-        if (verified) {
-            booking.setPaymentStatus(SessionBooking.PaymentStatus.SUCCESS);
-            log.info("Payment verified for booking {} — payment ID: {}",
-                    booking.getId(), request.getRazorpayPaymentId());
+        if (isValid) {
+            contract.setStatus(MonthlyContract.ContractStatus.ACTIVE);
+            contract.setPaymentId(request.getRazorpayPaymentId());
+            contract.setRazorpaySignature(request.getRazorpaySignature());
+            contractRepository.save(contract);
+            log.info("[PAYMENT VERIFIED] Contract {} activated for Student {}", contract.getId(), contract.getStudent().getEmail());
         } else {
-            booking.setPaymentStatus(SessionBooking.PaymentStatus.FAILED);
-            // Release the slot back to available
-            SessionSlot slot = booking.getSlot();
-            slot.setStatus(SessionSlot.SlotStatus.AVAILABLE);
-            slotRepository.save(slot);
-            log.warn("Payment verification FAILED for booking {} — slot released",
-                    booking.getId());
+            contract.setStatus(MonthlyContract.ContractStatus.CANCELLED);
+            contractRepository.save(contract);
+            throw new IllegalStateException("Payment verification failed");
         }
 
-        booking = bookingRepository.save(booking);
-        return toBookingResponse(booking);
+        return toContractResponse(contract);
     }
 
-    public List<SessionBookingResponse> getStudentBookings(UUID studentId) {
-        User student = userRepository.findById(studentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+    // ─────────────────────────────────────────────
+    // RETRIEVAL
+    // ─────────────────────────────────────────────
 
-        return bookingRepository.findByStudentOrderByCreatedAtDesc(student).stream()
-                .map(this::toBookingResponse)
+    public List<MonthlyContractResponse> getStudentContracts(UUID studentId) {
+        User student = userRepository.findById(studentId).orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        return contractRepository.findByStudentOrderByCreatedAtDesc(student).stream()
+                .map(this::toContractResponse)
                 .collect(Collectors.toList());
     }
 
+    public List<MonthlyContractResponse> getTutorContracts(UUID tutorId) {
+        User tutor = getTutor(tutorId);
+        return contractRepository.findByTutorOrderByCreatedAtDesc(tutor).stream()
+                .map(this::toContractResponse)
+                .collect(Collectors.toList());
+    }
+
+    public TutorEarningsResponse getTutorEarnings(UUID tutorId) {
+        User tutor = getTutor(tutorId);
+        List<MonthlyContract> allContracts = contractRepository.findByTutorOrderByCreatedAtDesc(tutor);
+        
+        BigDecimal totalEarnings = allContracts.stream()
+                .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED)
+                .map(MonthlyContract::getMonthlyFee)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        BigDecimal thisMonthEarnings = allContracts.stream()
+                .filter(c -> (c.getStatus() == MonthlyContract.ContractStatus.ACTIVE || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED))
+                .filter(c -> c.getCreatedAt().getMonth() == now.getMonth() && c.getCreatedAt().getYear() == now.getYear())
+                .map(MonthlyContract::getMonthlyFee)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                
+        long activeCount = allContracts.stream()
+                .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE)
+                .count();
+                
+        BigDecimal projected = allContracts.stream()
+                .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE)
+                .map(MonthlyContract::getMonthlyFee)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return TutorEarningsResponse.builder()
+                .totalEarnings(totalEarnings)
+                .thisMonthEarnings(thisMonthEarnings)
+                .activeSubscriptions((int) activeCount)
+                .monthlyProjectedEarnings(projected)
+                .availableBalance(totalEarnings) // Simple logic for now: all verified is available
+                .recentContracts(allContracts.stream().limit(10).map(this::toContractResponse).collect(Collectors.toList()))
+                .build();
+    }
+
+    @Transactional
+    public MonthlyContractResponse updateContractStatus(UUID studentId, UUID contractId, MonthlyContract.ContractStatus newStatus) {
+        MonthlyContract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new ResourceNotFoundException("Contract not found"));
+
+        if (!contract.getStudent().getId().equals(studentId)) {
+            throw new IllegalStateException("You are not authorized to update this contract");
+        }
+
+        // Only ACTIVE contracts can be cancelled or requested for refund/replacement
+        if (contract.getStatus() != MonthlyContract.ContractStatus.ACTIVE) {
+            throw new IllegalStateException("Only active contracts can be updated");
+        }
+
+        contract.setStatus(newStatus);
+        contract = contractRepository.save(contract);
+        log.info("[CONTRACT UPDATE] Contract {} status changed to {} by Student {}", contract.getId(), newStatus, studentId);
+        
+        return toContractResponse(contract);
+    }
+
     // ─────────────────────────────────────────────
-    // MAPPERS
+    // HELPERS
     // ─────────────────────────────────────────────
+
+    private User getTutor(UUID id) {
+        return userRepository.findById(id)
+                .filter(u -> u.getRole() == Role.TEACHER)
+                .orElseThrow(() -> new ResourceNotFoundException("Tutor not found"));
+    }
 
     private AvailabilityResponse toAvailabilityResponse(TutorAvailability av) {
         return AvailabilityResponse.builder()
@@ -426,71 +325,30 @@ public class BookingSystemService {
                 .build();
     }
 
-    private TutorSlotResponse toTutorSlotResponse(SessionSlot slot, SessionBooking booking) {
-        TutorSlotResponse.TutorSlotResponseBuilder builder = TutorSlotResponse.builder()
-                .id(slot.getId())
-                .slotDate(slot.getSlotDate())
-                .startTime(slot.getStartTime())
-                .endTime(slot.getEndTime())
-                .status(slot.getStatus().name());
-
-        if (booking != null) {
-            User student = booking.getStudent();
-            builder.bookingId(booking.getId())
-                    .bookedByStudentName(student.getFirstName() +
-                            (student.getLastName() != null ? " " + student.getLastName() : ""))
-                    .bookedByStudentEmail(student.getEmail())
-                    .paymentStatus(booking.getPaymentStatus().name())
-                    .amountPaid(booking.getAmountPaid() != null ? booking.getAmountPaid().toPlainString() : null);
-
-            if (booking.getPkg() != null) {
-                builder.packageName(booking.getPkg().getName())
-                        .packageSessions(booking.getPkg().getSessions());
-            }
-        }
-
-        return builder.build();
-    }
-
-    private TutorPackageResponse toPackageResponse(TutorPackage pkg) {
-        return TutorPackageResponse.builder()
-                .id(pkg.getId())
-                .name(pkg.getName())
-                .description(pkg.getDescription())
-                .price(pkg.getPrice())
-                .sessions(pkg.getSessions())
-                .isActive(pkg.isActive())
+    private MonthlyContractResponse toContractResponse(MonthlyContract c) {
+        return MonthlyContractResponse.builder()
+                .id(c.getId())
+                .tutorId(c.getTutor().getId())
+                .tutorName(c.getTutor().getFirstName() + " " + (c.getTutor().getLastName() != null ? c.getTutor().getLastName() : ""))
+                .tutorEmail(c.getTutor().getEmail())
+                .studentId(c.getStudent().getId())
+                .studentName(c.getStudent().getFirstName() + " " + (c.getStudent().getLastName() != null ? c.getStudent().getLastName() : ""))
+                .studentEmail(c.getStudent().getEmail())
+                .subject(c.getSubject())
+                .monthlyFee(c.getMonthlyFee())
+                .status(c.getStatus())
+                .startDate(c.getStartDate())
+                .endDate(c.getEndDate())
+                .razorpayOrderId(c.getRazorpayOrderId())
+                .createdAt(c.getCreatedAt())
+                .schedules(c.getSchedules().stream()
+                        .map(s -> MonthlyContractResponse.ScheduleItem.builder()
+                                .id(s.getId())
+                                .dayOfWeek(s.getDayOfWeek())
+                                .startTime(s.getStartTime())
+                                .endTime(s.getEndTime())
+                                .build())
+                        .collect(Collectors.toList()))
                 .build();
-    }
-
-    private SessionBookingResponse toBookingResponse(SessionBooking booking) {
-        SessionSlot slot = booking.getSlot();
-        User tutor = slot.getTutor();
-
-        SessionBookingResponse.SessionBookingResponseBuilder builder = SessionBookingResponse.builder()
-                .bookingId(booking.getId())
-                .slotId(slot.getId())
-                .slotDate(slot.getSlotDate())
-                .startTime(slot.getStartTime())
-                .endTime(slot.getEndTime())
-                .tutorId(tutor.getId())
-                .tutorName(tutor.getFirstName() + (tutor.getLastName() != null ? " " + tutor.getLastName() : ""))
-                .paymentStatus(booking.getPaymentStatus().name())
-                .paymentId(booking.getPaymentId())
-                .amountPaid(booking.getAmountPaid())
-                .createdAt(booking.getCreatedAt().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-
-        if (booking.getPkg() != null) {
-            builder.packageId(booking.getPkg().getId())
-                    .packageName(booking.getPkg().getName())
-                    .packageSessions(booking.getPkg().getSessions());
-        }
-
-        return builder.build();
-    }
-
-    private User getTutor(UUID tutorId) {
-        return userRepository.findById(tutorId)
-                .orElseThrow(() -> new ResourceNotFoundException("Tutor not found"));
     }
 }

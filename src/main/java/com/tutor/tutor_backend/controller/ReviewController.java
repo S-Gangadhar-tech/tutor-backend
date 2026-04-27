@@ -1,11 +1,14 @@
 package com.tutor.tutor_backend.controller;
 
 import com.tutor.tutor_backend.dto.ApiResponse;
-import com.tutor.tutor_backend.entity.Review;
-import com.tutor.tutor_backend.entity.User;
+import com.tutor.tutor_backend.dto.ReviewRequest;
+import com.tutor.tutor_backend.dto.ReviewResponse;
+import com.tutor.tutor_backend.security.CustomUserDetails;
 import com.tutor.tutor_backend.service.ReviewService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,19 +22,22 @@ public class ReviewController {
 
     private final ReviewService reviewService;
 
-    @PostMapping("/{tutorId}")
-    public ResponseEntity<ApiResponse<Review>> submitReview(
-            @AuthenticationPrincipal User student,
-            @PathVariable UUID tutorId,
-            @RequestParam int rating,
-            @RequestParam(required = false) String comment) {
+    @PostMapping
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
+    public ResponseEntity<ApiResponse<ReviewResponse>> submitReview(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody ReviewRequest request) {
 
-        Review review = reviewService.submitReview(student, tutorId, rating, comment);
-        return ResponseEntity.ok(ApiResponse.success(review));
+        ReviewResponse response = reviewService.submitReview(
+                userDetails.getId(), 
+                request.getTutorId(), 
+                request.getRating(), 
+                request.getComment());
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @GetMapping("/tutor/{tutorId}")
-    public ResponseEntity<ApiResponse<List<Review>>> getTutorReviews(
+    public ResponseEntity<ApiResponse<List<ReviewResponse>>> getTutorReviews(
             @PathVariable UUID tutorId) {
         return ResponseEntity.ok(ApiResponse.success(reviewService.getTutorReviews(tutorId)));
     }

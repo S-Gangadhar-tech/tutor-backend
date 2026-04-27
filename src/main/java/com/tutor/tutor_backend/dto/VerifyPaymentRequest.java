@@ -13,8 +13,7 @@ import java.util.UUID;
 @Data
 public class VerifyPaymentRequest {
 
-    @NotNull(message = "Booking ID is required")
-    private UUID bookingId;
+    // bookingId removed as razorpayOrderId is globally unique and sufficient for lookup
 
     @NotBlank(message = "Razorpay order ID is required")
     private String razorpayOrderId;
