@@ -18,4 +18,5 @@ public class UserDto {
     private String role;
     private String provider;
     private String verificationStatus;
+    private boolean isBlocked;
 }

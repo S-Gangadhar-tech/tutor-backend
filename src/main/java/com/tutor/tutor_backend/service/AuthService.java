@@ -29,6 +29,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
     private final EmailService emailService;
+    private final UserActivityRepository userActivityRepository;
 
     @Value("${app.frontend.base-url:http://localhost:3000}")
     private String frontendBaseUrl;
@@ -122,7 +123,14 @@ public class AuthService {
             throw new EmailNotVerifiedException("Please verify your email before logging in");
         }
 
-        // 4. Generate tokens and return
+        // 4. Log activity
+        userActivityRepository.save(UserActivity.builder()
+                .user(user)
+                .action("LOGIN")
+                .details("User logged in via email")
+                .build());
+
+        // 5. Generate tokens and return
         return ApiResponse.success(generateAuthResponse(user), "Login successful");
     }
 
@@ -144,7 +152,14 @@ public class AuthService {
                     return userRepository.save(newUser);
                 });
 
-        // 2. Generate tokens and return
+        // 2. Log activity
+        userActivityRepository.save(UserActivity.builder()
+                .user(user)
+                .action("SOCIAL_LOGIN")
+                .details("User logged in via " + request.getProvider())
+                .build());
+
+        // 3. Generate tokens and return
         return ApiResponse.success(generateAuthResponse(user), "Social login successful");
     }
 
@@ -278,6 +293,7 @@ public class AuthService {
                 .provider(user.getProvider())
                 .verificationStatus(
                         user.getVerificationStatus() != null ? user.getVerificationStatus().name() : "NOT_STARTED")
+                .isBlocked(user.isBlocked())
                 .build();
 
         log.info("[SESSION TRACE] User: {}, Role: {}, Status: {}", user.getEmail(), user.getRole(),
@@ -330,6 +346,7 @@ public class AuthService {
                 .provider(user.getProvider())
                 .verificationStatus(
                         user.getVerificationStatus() != null ? user.getVerificationStatus().name() : "NOT_STARTED")
+                .isBlocked(user.isBlocked())
                 .build();
 
         return AuthResponse.builder()

@@ -45,6 +45,10 @@ public class User {
     @Column(name = "verification_status")
     private TutorVerificationStatus verificationStatus;
 
+    @Column(name = "is_blocked", nullable = false)
+    @Builder.Default
+    private boolean isBlocked = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
