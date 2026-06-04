@@ -8,12 +8,14 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.context.annotation.Primary;
+
 /**
  * Dummy payment implementation — auto-succeeds every payment.
- * NOT @Primary anymore — RazorpayPaymentServiceImpl takes precedence.
- * To use this instead: remove @Primary from Razorpay impl, add @Primary here.
+ * Now set as @Primary since Razorpay is not yet fully integrated.
  */
 @Service
+@Primary
 @Slf4j
 public class DummyPaymentServiceImpl implements PaymentService {
 

@@ -18,10 +18,8 @@ import java.util.UUID;
 
 /**
  * Razorpay payment implementation.
- * Marked @Primary so Spring picks this bean over DummyPaymentServiceImpl.
  */
 @Service
-@Primary
 @Slf4j
 public class RazorpayPaymentServiceImpl implements PaymentService {
 

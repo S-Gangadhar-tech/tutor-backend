@@ -53,6 +53,32 @@ public class S3Service {
         }
     }
 
+    public String uploadResource(MultipartFile file) {
+        if (s3Client == null) {
+            System.err.println("S3Client is not configured. Skipping upload and returning placeholder.");
+            return "/placeholder-resource.pdf";
+        }
+
+        String fileName = "resources/" + UUID.randomUUID() + "_" + file.getOriginalFilename();
+
+        try {
+            PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(fileName)
+                    .contentType(file.getContentType())
+                    .build();
+
+            s3Client.putObject(putObjectRequest,
+                    RequestBody.fromInputStream(file.getInputStream(), file.getSize()));
+
+            // Return the public URL
+            return String.format("https://%s.s3.%s.amazonaws.com/%s", bucketName, region, fileName);
+
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to upload resource to S3", e);
+        }
+    }
+
     public void deleteFile(String fileUrl) {
         if (s3Client == null || fileUrl == null || !fileUrl.contains(".amazonaws.com/")) {
             return;

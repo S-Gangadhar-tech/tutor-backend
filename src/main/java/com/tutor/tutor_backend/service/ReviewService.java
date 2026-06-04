@@ -21,71 +21,77 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ReviewService {
 
-    private final ReviewRepository reviewRepository;
-    private final MonthlyContractRepository contractRepository;
-    private final TutorProfileRepository tutorProfileRepository;
-    private final UserRepository userRepository;
+        private final ReviewRepository reviewRepository;
+        private final MonthlyContractRepository contractRepository;
+        private final TutorProfileRepository tutorProfileRepository;
+        private final UserRepository userRepository;
 
-    @Transactional
-    public ReviewResponse submitReview(UUID studentId, UUID tutorId, int rating, String comment) {
-        User student = userRepository.findById(studentId)
-                .orElseThrow(() -> new RuntimeException("Student not found"));
-                
-        // Validate legitimate review (student must have an ACTIVE or COMPLETED contract with tutor)
-        boolean hasContract = contractRepository.findByStudentAndTutor(student, 
-                userRepository.findById(tutorId).orElseThrow(() -> new RuntimeException("Tutor not found")))
-                .stream()
-                .anyMatch(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED);
+        @Transactional
+        public ReviewResponse submitReview(UUID studentId, UUID tutorId, int rating, String comment) {
+                User student = userRepository.findById(studentId)
+                                .orElseThrow(() -> new RuntimeException("Student not found"));
 
-        if (!hasContract) {
-            throw new RuntimeException("Only students who have an active or completed mentorship with this tutor can leave a review");
+                // Validate legitimate review (student must have an ACTIVE or COMPLETED contract
+                // with tutor)
+                boolean hasContract = contractRepository.findByStudentAndTutor(student,
+                                userRepository.findById(tutorId)
+                                                .orElseThrow(() -> new RuntimeException("Tutor not found")))
+                                .stream()
+                                .anyMatch(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE
+                                                || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED);
+
+                if (!hasContract) {
+                        throw new RuntimeException(
+                                        "Only students who have an active or completed mentorship with this tutor can leave a review");
+                }
+
+                TutorProfile profile = tutorProfileRepository.findByUserId(tutorId)
+                                .orElseThrow(() -> new RuntimeException("Tutor profile not found"));
+
+                Review review = Review.builder()
+                                .student(student)
+                                .tutor(profile.getUser())
+                                .rating(rating)
+                                .comment(comment)
+                                .build();
+
+                Review savedReview = reviewRepository.save(review);
+
+                // Update aggregated ratings in TutorProfile
+                updateTutorAggregates(profile);
+
+                return mapToResponse(savedReview);
         }
 
-        TutorProfile profile = tutorProfileRepository.findByUserId(tutorId)
-                .orElseThrow(() -> new RuntimeException("Tutor profile not found"));
+        public List<ReviewResponse> getTutorReviews(UUID tutorId) {
+                return reviewRepository.findByTutorIdOrderByCreatedAtDesc(tutorId).stream()
+                                .map(this::mapToResponse)
+                                .collect(Collectors.toList());
+        }
 
-        Review review = Review.builder()
-                .student(student)
-                .tutor(profile.getUser())
-                .rating(rating)
-                .comment(comment)
-                .build();
+        private void updateTutorAggregates(TutorProfile profile) {
+                List<Review> reviews = reviewRepository.findByTutorIdOrderByCreatedAtDesc(profile.getUser().getId());
+                double average = reviews.stream()
+                                .mapToInt(Review::getRating)
+                                .average()
+                                .orElse(0.0);
 
-        Review savedReview = reviewRepository.save(review);
+                profile.setAverageRating(average);
+                profile.setTotalReviews(reviews.size());
+                tutorProfileRepository.save(profile);
+        }
 
-        // Update aggregated ratings in TutorProfile
-        updateTutorAggregates(profile);
-
-        return mapToResponse(savedReview);
-    }
-
-    public List<ReviewResponse> getTutorReviews(UUID tutorId) {
-        return reviewRepository.findByTutorIdOrderByCreatedAtDesc(tutorId).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
-    }
-
-    private void updateTutorAggregates(TutorProfile profile) {
-        List<Review> reviews = reviewRepository.findByTutorIdOrderByCreatedAtDesc(profile.getUser().getId());
-        double average = reviews.stream()
-                .mapToInt(Review::getRating)
-                .average()
-                .orElse(0.0);
-        
-        profile.setAverageRating(average);
-        profile.setTotalReviews(reviews.size());
-        tutorProfileRepository.save(profile);
-    }
-
-    private ReviewResponse mapToResponse(Review r) {
-        return ReviewResponse.builder()
-                .id(r.getId())
-                .tutorId(r.getTutor().getId())
-                .studentId(r.getStudent().getId())
-                .studentName(r.getStudent().getFirstName() + " " + (r.getStudent().getLastName() != null ? r.getStudent().getLastName() : ""))
-                .rating(r.getRating())
-                .comment(r.getComment())
-                .createdAt(r.getCreatedAt())
-                .build();
-    }
+        private ReviewResponse mapToResponse(Review r) {
+                return ReviewResponse.builder()
+                                .id(r.getId())
+                                .tutorId(r.getTutor().getId())
+                                .studentId(r.getStudent().getId())
+                                .studentName(r.getStudent().getFirstName() + " "
+                                                + (r.getStudent().getLastName() != null ? r.getStudent().getLastName()
+                                                                : ""))
+                                .rating(r.getRating())
+                                .comment(r.getComment())
+                                .createdAt(r.getCreatedAt())
+                                .build();
+        }
 }
