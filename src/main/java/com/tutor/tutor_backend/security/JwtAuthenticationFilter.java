@@ -1,5 +1,7 @@
 package com.tutor.tutor_backend.security;
 
+import lombok.extern.slf4j.Slf4j;
+
 import com.tutor.tutor_backend.service.JwtService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -20,6 +22,7 @@ import java.util.List;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
@@ -28,8 +31,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             @NonNull HttpServletRequest request,
             @NonNull HttpServletResponse response,
-            @NonNull FilterChain filterChain
-    ) throws ServletException, IOException {
+            @NonNull FilterChain filterChain) throws ServletException, IOException {
 
         // Skip auth endpoints except those that require an active user session
         String path = request.getRequestURI();
@@ -41,6 +43,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authHeader = request.getHeader("Authorization");
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            if (path.contains("/book")) {
+                log.error("\u001B[31m[BOOKING ERROR] CRITICAL: No Bearer token found for path: {}\u001B[0m", path);
+            }
             filterChain.doFilter(request, response);
             return;
         }
@@ -53,16 +58,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String role = claims.get("role", String.class);
             java.util.UUID id = java.util.UUID.fromString(claims.getSubject());
 
+            log.info("[AUTH TRACE] Request Path: {}, User: {}, Extracted Role: {}", path, email, role);
+
             var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + role));
             CustomUserDetails principal = new CustomUserDetails(id, email, authorities);
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            principal,
-                            null,
-                            authorities
-                    );
+            UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                    principal,
+                    null,
+                    authorities);
 
+            log.info("[AUTH TRACE] Setting Authentication in SecurityContext for: {} with Roles: {}",
+                    email, authorities.stream().map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                            .toList());
             SecurityContextHolder.getContext().setAuthentication(authentication);
         } catch (JwtException e) {
             // Invalid token — do NOT set authentication; let Spring Security handle 401

@@ -40,14 +40,25 @@ public class SecurityConfig {
                         // ── Public ──────────────────────────────────────────
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/tutors/**").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/reviews/**").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/v1/booking/student/tutors/*/slots")
+                        .permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/v1/booking/student/tutors/*/packages")
+                        .permitAll()
 
-                        // ── Admin-only — STRICT: both URL + method level ────
-                        // Even if @PreAuthorize is bypassed, Spring Security
-                        // rejects any non-ADMIN JWT at the filter level.
+                        // ── Admin-only ─────────────────────────────────────
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
-                        // ── Teacher-only ────────────────────────────────────
+                        // ── Teacher/Tutor endpoints ─────────────────────────
                         .requestMatchers("/api/v1/tutor/**").hasRole("TEACHER")
+                        .requestMatchers("/api/v1/booking/tutor/**").hasRole("TEACHER")
+
+                        // ── Student endpoints ───────────────────────────────
+                        .requestMatchers("/api/v1/booking/student/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
+                        .requestMatchers("/api/v1/payment/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
 
                         // ── Everything else requires any authenticated user ──
                         .anyRequest().authenticated())

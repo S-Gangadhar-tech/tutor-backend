@@ -11,6 +11,7 @@ import com.tutor.tutor_backend.security.CustomUserDetails;
 import com.tutor.tutor_backend.service.TutorVerificationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +26,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
+@Slf4j
 public class TutorVerificationController {
 
     private final TutorVerificationService tutorVerificationService;
@@ -78,7 +80,7 @@ public class TutorVerificationController {
         Page<AdminTutorListResponse> result =
                 tutorVerificationService.getTutorsByStatus(statusEnum, search, pageable);
         
-        System.out.println("[DIAGNOSTIC] Admin Fetch Tutors - Status: " + status + ", Total Found: " + result.getTotalElements());
+        log.info("Admin Fetch Tutors - Status: {}, Total Found: {}", status, result.getTotalElements());
         
         return ResponseEntity.ok(ApiResponse.success(result, "Tutors retrieved successfully"));
     }

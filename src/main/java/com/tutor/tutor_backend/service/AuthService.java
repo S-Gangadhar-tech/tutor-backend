@@ -109,6 +109,8 @@ public class AuthService {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
+        log.info("[LOGIN TRACE] Attempt for: {}, Role: {}, Verified: {}", user.getEmail(), user.getRole(), user.isEmailVerified());
+
         // 2. Validate password
         if (user.getPasswordHash() == null ||
                 !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {

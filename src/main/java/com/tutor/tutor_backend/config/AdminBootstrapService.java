@@ -84,12 +84,15 @@ public class AdminBootstrapService implements ApplicationRunner {
 
     private void printFinalBanner() {
         try {
-            // Final explicit delay to ensure Hibernate's async logging finishes
+            // Brief delay to ensure Hibernate's async logging finishes
             Thread.sleep(800);
-            System.out.println("\n\n" + "=".repeat(60));
-            System.out.println("🚀 TUTOR BACKEND SERVER STARTED & READY TO ACCEPT REQUESTS");
-            System.out.println("=".repeat(60) + "\n");
+            log.info("");
+            log.info("=".repeat(60));
+            log.info("🚀 TUTOR BACKEND SERVER STARTED & READY TO ACCEPT REQUESTS");
+            log.info("=".repeat(60));
+            log.info("");
         } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 }
