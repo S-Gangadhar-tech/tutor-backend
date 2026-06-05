@@ -26,6 +26,8 @@ import java.util.List;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final com.tutor.tutor_backend.repository.UserRepository userRepository;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Override
     protected void doFilterInternal(
@@ -35,7 +37,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         // Skip auth endpoints except those that require an active user session
         String path = request.getRequestURI();
-        if (path.startsWith("/api/v1/auth/") && !path.endsWith("/onboarding") && !path.endsWith("/logout")) {
+        if (path.startsWith("/api/v1/auth/") 
+                && !path.endsWith("/onboarding") 
+                && !path.endsWith("/logout") 
+                && !path.endsWith("/me")) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -57,6 +62,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String email = claims.get("email", String.class);
             String role = claims.get("role", String.class);
             java.util.UUID id = java.util.UUID.fromString(claims.getSubject());
+
+            // Check if the user is blocked in the database
+            boolean isBlocked = userRepository.findById(id)
+                    .map(com.tutor.tutor_backend.entity.User::isBlocked)
+                    .orElse(true); // Treat deleted/non-existent user as blocked
+
+            if (isBlocked) {
+                log.warn("[AUTH TRACE] Blocked user attempt: {}", email);
+                SecurityContextHolder.clearContext();
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                response.setContentType("application/json");
+                com.tutor.tutor_backend.dto.ApiResponse<Void> apiResponse = com.tutor.tutor_backend.dto.ApiResponse.error("Your account has been blocked.");
+                response.getWriter().write(objectMapper.writeValueAsString(apiResponse));
+                return;
+            }
 
             log.info("[AUTH TRACE] Request Path: {}, User: {}, Extracted Role: {}", path, email, role);
 

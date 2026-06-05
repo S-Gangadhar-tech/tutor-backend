@@ -18,5 +18,16 @@ public class UserDto {
     private String role;
     private String provider;
     private String verificationStatus;
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @com.fasterxml.jackson.annotation.JsonProperty("isBlocked")
     private boolean isBlocked;
+
+    public boolean getIsBlocked() {
+        return isBlocked;
+    }
+
+    public void setIsBlocked(boolean isBlocked) {
+        this.isBlocked = isBlocked;
+    }
 }
