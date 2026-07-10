@@ -232,15 +232,16 @@ public class TutorVerificationService {
     }
 
     private AdminTutorListResponse mapToAdminResponse(User tutor) {
-        Optional<TutorProfile> profileOpt = tutorProfileRepository.findByUserId(tutor.getId());
+        Optional<TutorProfile> profileOpt = Optional.ofNullable(tutor.getTutorProfile());
 
         // Find the booked slot (if any)
-        Optional<VerificationSlot> bookedSlotOpt = verificationSlotRepository
-                .findByTutor(tutor)
-                .stream()
-                .filter(s -> s.getStatus() == VerificationSlotStatus.BOOKED ||
-                        s.getStatus() == VerificationSlotStatus.COMPLETED)
-                .findFirst();
+        Optional<VerificationSlot> bookedSlotOpt = tutor.getVerificationSlots() == null
+                ? Optional.empty()
+                : tutor.getVerificationSlots()
+                        .stream()
+                        .filter(s -> s.getStatus() == VerificationSlotStatus.BOOKED ||
+                                s.getStatus() == VerificationSlotStatus.COMPLETED)
+                        .findFirst();
 
         AdminTutorListResponse.AdminTutorListResponseBuilder builder = AdminTutorListResponse.builder()
                 .id(tutor.getId())

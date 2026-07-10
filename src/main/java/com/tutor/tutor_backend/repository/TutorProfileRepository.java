@@ -13,5 +13,9 @@ import java.util.UUID;
 @Repository
 public interface TutorProfileRepository extends JpaRepository<TutorProfile, UUID>, JpaSpecificationExecutor<TutorProfile> {
     Optional<TutorProfile> findByUserId(UUID userId);
+
+    @Override
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"user", "subjects"})
+    org.springframework.data.domain.Page<TutorProfile> findAll(Specification<TutorProfile> spec, org.springframework.data.domain.Pageable pageable);
 }
 

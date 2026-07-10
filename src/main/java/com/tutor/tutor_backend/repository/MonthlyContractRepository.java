@@ -13,8 +13,10 @@ import java.util.UUID;
 @Repository
 public interface MonthlyContractRepository extends JpaRepository<MonthlyContract, UUID> {
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"student", "schedules"})
     List<MonthlyContract> findByTutorOrderByCreatedAtDesc(User tutor);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"tutor", "schedules"})
     List<MonthlyContract> findByStudentOrderByCreatedAtDesc(User student);
 
     List<MonthlyContract> findByTutorAndStatus(User tutor, MonthlyContract.ContractStatus status);

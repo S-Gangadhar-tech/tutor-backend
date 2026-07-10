@@ -10,6 +10,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "tutor_profiles")
+@org.hibernate.annotations.BatchSize(size = 20)
 @Getter
 @Setter
 @NoArgsConstructor

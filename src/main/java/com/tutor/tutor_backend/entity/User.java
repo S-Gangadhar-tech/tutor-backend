@@ -49,6 +49,13 @@ public class User {
     @Builder.Default
     private boolean isBlocked = false;
 
+    @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
+    private TutorProfile tutorProfile;
+
+    @OneToMany(mappedBy = "tutor", fetch = FetchType.LAZY)
+    @org.hibernate.annotations.BatchSize(size = 20)
+    private java.util.List<VerificationSlot> verificationSlots;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
