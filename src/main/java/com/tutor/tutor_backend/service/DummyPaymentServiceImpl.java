@@ -8,14 +8,14 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.context.annotation.Primary;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 /**
  * Dummy payment implementation — auto-succeeds every payment.
- * Now set as @Primary since Razorpay is not yet fully integrated.
+ * Now set as conditional since Razorpay is not yet fully integrated.
  */
 @Service
-@Primary
+@ConditionalOnProperty(name = "app.payment.provider", havingValue = "dummy", matchIfMissing = true)
 @Slf4j
 public class DummyPaymentServiceImpl implements PaymentService {
 
