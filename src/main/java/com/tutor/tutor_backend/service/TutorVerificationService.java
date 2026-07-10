@@ -258,7 +258,7 @@ public class TutorVerificationService {
                                 .createdAt(tutor.getCreatedAt());
 
                 profileOpt.ifPresent(p -> builder
-                                .subjects(p.getSubjects())
+                                .subjects(p.getSubjects() != null ? new java.util.ArrayList<>(p.getSubjects()) : null)
                                 .bio(p.getBio())
                                 .languageProficiency(p.getLanguageProficiency())
                                 .hourlyRate(p.getHourlyRate())

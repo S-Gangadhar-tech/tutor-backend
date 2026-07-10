@@ -72,7 +72,7 @@ public class TutorMarketplaceService {
                 .tagline(p.getTagline())
                 .bio(p.getBio())
                 .profileImageUrl(p.getProfileImageUrl())
-                .subjects(p.getSubjects())
+                .subjects(p.getSubjects() != null ? new java.util.ArrayList<>(p.getSubjects()) : null)
                 .hourlyRate(p.getHourlyRate())
                 .averageRating(p.getAverageRating())
                 .totalReviews(p.getTotalReviews())
