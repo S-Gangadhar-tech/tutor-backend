@@ -11,12 +11,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 @Slf4j
 public class TutorMarketplaceService {
 
@@ -70,7 +72,7 @@ public class TutorMarketplaceService {
                 .tagline(p.getTagline())
                 .bio(p.getBio())
                 .profileImageUrl(p.getProfileImageUrl())
-                .subjects(p.getSubjects())
+                .subjects(p.getSubjects() != null ? new java.util.ArrayList<>(p.getSubjects()) : null)
                 .hourlyRate(p.getHourlyRate())
                 .averageRating(p.getAverageRating())
                 .totalReviews(p.getTotalReviews())

@@ -7,7 +7,7 @@ import com.razorpay.Utils;
 import lombok.extern.slf4j.Slf4j;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Primary;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
@@ -20,6 +20,7 @@ import java.util.UUID;
  * Razorpay payment implementation.
  */
 @Service
+@ConditionalOnProperty(name = "app.payment.provider", havingValue = "razorpay")
 @Slf4j
 public class RazorpayPaymentServiceImpl implements PaymentService {
 

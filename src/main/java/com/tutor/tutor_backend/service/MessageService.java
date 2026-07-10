@@ -54,7 +54,7 @@ public class MessageService {
         return messageRepository.findRecentConversations(userId).stream()
                 .map(m -> {
                     User other = m.getSender().getId().equals(userId) ? m.getReceiver() : m.getSender();
-                    String imageUrl = tutorProfileRepository.findByUserId(other.getId())
+                    String imageUrl = java.util.Optional.ofNullable(other.getTutorProfile())
                             .map(TutorProfile::getProfileImageUrl)
                             .orElse(null);
 
