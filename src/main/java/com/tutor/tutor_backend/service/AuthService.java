@@ -123,6 +123,11 @@ public class AuthService {
             throw new EmailNotVerifiedException("Please verify your email before logging in");
         }
 
+        // Check if user is blocked
+        if (user.isBlocked()) {
+            throw new BadCredentialsException("Your account has been blocked. Please contact support.");
+        }
+
         // 4. Log activity
         userActivityRepository.save(UserActivity.builder()
                 .user(user)
@@ -151,6 +156,11 @@ public class AuthService {
                             .build();
                     return userRepository.save(newUser);
                 });
+
+        // Check if user is blocked
+        if (user.isBlocked()) {
+            throw new BadCredentialsException("Your account has been blocked. Please contact support.");
+        }
 
         // 2. Log activity
         userActivityRepository.save(UserActivity.builder()
@@ -183,6 +193,10 @@ public class AuthService {
 
         // 4. Generate new tokens
         User user = storedToken.getUser();
+        if (user.isBlocked()) {
+            refreshTokenRepository.delete(storedToken);
+            throw new InvalidTokenException("Your account has been blocked. Please contact support.");
+        }
         return ApiResponse.success(generateAuthResponse(user), "Token refreshed successfully");
     }
 
