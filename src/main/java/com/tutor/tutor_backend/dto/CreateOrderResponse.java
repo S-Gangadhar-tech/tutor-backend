@@ -17,4 +17,5 @@ public class CreateOrderResponse {
     private int amount;         // Amount in paise
     private String currency;
     private String keyId;       // Razorpay public key
+    private String provider;    // "razorpay" → open the hosted checkout; "dummy" → simulate
 }

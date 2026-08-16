@@ -62,6 +62,13 @@ public class MonthlyContract {
     @Column(name = "razorpay_signature")
     private String razorpaySignature;
 
+    /** Class delivery — where the tutor and student actually meet. */
+    @Column(name = "meeting_link", length = 500)
+    private String meetingLink;
+
+    @Column(name = "meeting_password", length = 100)
+    private String meetingPassword;
+
     @Builder.Default
     @OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<ContractSchedule> schedules = new ArrayList<>();

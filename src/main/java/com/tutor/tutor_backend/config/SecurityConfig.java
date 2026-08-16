@@ -40,6 +40,11 @@ public class SecurityConfig {
                         // ── Public ──────────────────────────────────────────
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
+                        // Gateway callbacks carry no session; they authenticate
+                        // themselves with an HMAC signature over the raw body.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST,
+                                "/api/v1/webhooks/**")
+                        .permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/tutors/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/reviews/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
