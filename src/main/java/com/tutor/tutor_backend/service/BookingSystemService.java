@@ -31,6 +31,7 @@ public class BookingSystemService {
     private final ContractScheduleRepository scheduleRepository;
     private final PaymentService paymentService;
     private final TutorProfileRepository tutorProfileRepository;
+    private final AdminSettingsService adminSettingsService;
 
     // ─────────────────────────────────────────────
     // TUTOR AVAILABILITY (Base Templates)
@@ -200,6 +201,43 @@ public class BookingSystemService {
                 .amount(((Integer) orderDetails.get("amount")))
                 .currency("INR")
                 .keyId((String) orderDetails.get("keyId"))
+                .provider(paymentService.getProviderName())
+                .build();
+    }
+
+    /** Which gateway the client should use to collect payment. */
+    public String getPaymentProvider() {
+        return paymentService.getProviderName();
+    }
+
+    /**
+     * Re-opens payment for a contract the student created but never paid for.
+     * A fresh gateway order is issued because the original may have expired.
+     */
+    @Transactional
+    public CreateOrderResponse retryPayment(UUID studentId, UUID contractId) {
+        MonthlyContract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new ResourceNotFoundException("Contract not found"));
+
+        if (!contract.getStudent().getId().equals(studentId)) {
+            throw new IllegalStateException("You are not authorized to pay for this contract");
+        }
+        if (contract.getStatus() != MonthlyContract.ContractStatus.PENDING_PAYMENT) {
+            throw new IllegalStateException("This contract is not awaiting payment");
+        }
+
+        Map<String, Object> orderDetails = paymentService.createOrder(
+                contract.getId(), contract.getMonthlyFee(), "INR");
+        contract.setRazorpayOrderId((String) orderDetails.get("orderId"));
+        contractRepository.save(contract);
+
+        return CreateOrderResponse.builder()
+                .bookingId(contract.getId())
+                .razorpayOrderId((String) orderDetails.get("orderId"))
+                .amount(((Integer) orderDetails.get("amount")))
+                .currency("INR")
+                .keyId((String) orderDetails.get("keyId"))
+                .provider(paymentService.getProviderName())
                 .build();
     }
 
@@ -232,6 +270,60 @@ public class BookingSystemService {
         return toContractResponse(contract);
     }
 
+    /**
+     * Activates a contract from a verified gateway webhook.
+     *
+     * <p>The browser callback is best-effort: a student can be charged and then
+     * close the tab before {@code /verify} ever reaches us, which would leave a
+     * paid contract stuck in PENDING_PAYMENT. The gateway retries this webhook
+     * independently, so it is the authoritative activation path.
+     *
+     * <p>Safe to call repeatedly — the gateway delivers duplicates by design.
+     *
+     * @param amountPaidInPaise as reported by the gateway, or null to skip the check
+     * @return true if the contract is active once this returns
+     */
+    @Transactional
+    public boolean activateFromWebhook(String orderId, String paymentId, Integer amountPaidInPaise) {
+        MonthlyContract contract = contractRepository.findByRazorpayOrderId(orderId).orElse(null);
+
+        if (contract == null) {
+            log.warn("[WEBHOOK] No contract found for order {} — ignoring", orderId);
+            return false;
+        }
+
+        if (contract.getStatus() == MonthlyContract.ContractStatus.ACTIVE) {
+            log.info("[WEBHOOK] Contract {} already active — duplicate delivery ignored", contract.getId());
+            return true;
+        }
+
+        if (contract.getStatus() != MonthlyContract.ContractStatus.PENDING_PAYMENT) {
+            log.warn("[WEBHOOK] Contract {} is {} — refusing to activate from payment {}",
+                    contract.getId(), contract.getStatus(), paymentId);
+            return false;
+        }
+
+        // Guard against activating on an underpayment. The gateway may charge
+        // slightly more than the fee (orders are clamped to a ₹1 minimum), so
+        // only a shortfall is treated as suspicious.
+        if (amountPaidInPaise != null) {
+            int expectedPaise = contract.getMonthlyFee().multiply(BigDecimal.valueOf(100)).intValue();
+            if (amountPaidInPaise < expectedPaise) {
+                log.error("[WEBHOOK] Underpayment on contract {}: paid {} paise, expected {} — not activating",
+                        contract.getId(), amountPaidInPaise, expectedPaise);
+                return false;
+            }
+        }
+
+        contract.setStatus(MonthlyContract.ContractStatus.ACTIVE);
+        contract.setPaymentId(paymentId);
+        contractRepository.save(contract);
+
+        log.info("[WEBHOOK] Contract {} activated from payment {} for student {}",
+                contract.getId(), paymentId, contract.getStudent().getEmail());
+        return true;
+    }
+
     // ─────────────────────────────────────────────
     // RETRIEVAL
     // ─────────────────────────────────────────────
@@ -253,36 +345,150 @@ public class BookingSystemService {
     public TutorEarningsResponse getTutorEarnings(UUID tutorId) {
         User tutor = getTutor(tutorId);
         List<MonthlyContract> allContracts = contractRepository.findByTutorOrderByCreatedAtDesc(tutor);
-        
-        BigDecimal totalEarnings = allContracts.stream()
+
+        BigDecimal grossEarnings = allContracts.stream()
                 .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED)
                 .map(MonthlyContract::getMonthlyFee)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        BigDecimal thisMonthEarnings = allContracts.stream()
+        BigDecimal grossThisMonth = allContracts.stream()
                 .filter(c -> (c.getStatus() == MonthlyContract.ContractStatus.ACTIVE || c.getStatus() == MonthlyContract.ContractStatus.COMPLETED))
                 .filter(c -> c.getCreatedAt().getMonth() == now.getMonth() && c.getCreatedAt().getYear() == now.getYear())
                 .map(MonthlyContract::getMonthlyFee)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-                
+
         long activeCount = allContracts.stream()
                 .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE)
                 .count();
-                
-        BigDecimal projected = allContracts.stream()
+
+        BigDecimal grossProjected = allContracts.stream()
                 .filter(c -> c.getStatus() == MonthlyContract.ContractStatus.ACTIVE)
                 .map(MonthlyContract::getMonthlyFee)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        // The platform's COMMISSION_RATE setting is deducted from every figure the
+        // tutor sees, so payouts and admin revenue reconcile against the same number.
+        BigDecimal commissionRate = adminSettingsService.getCommissionRate();
+        BigDecimal tutorShare = adminSettingsService.getTutorShareMultiplier();
+        BigDecimal platformFee = grossEarnings.subtract(net(grossEarnings, tutorShare));
+
         return TutorEarningsResponse.builder()
-                .totalEarnings(totalEarnings)
-                .thisMonthEarnings(thisMonthEarnings)
+                .grossEarnings(grossEarnings)
+                .commissionRate(commissionRate)
+                .platformFee(platformFee)
+                .totalEarnings(net(grossEarnings, tutorShare))
+                .thisMonthEarnings(net(grossThisMonth, tutorShare))
                 .activeSubscriptions((int) activeCount)
-                .monthlyProjectedEarnings(projected)
-                .availableBalance(totalEarnings) // Simple logic for now: all verified is available
+                .monthlyProjectedEarnings(net(grossProjected, tutorShare))
+                // Everything settled is treated as withdrawable; there is no payout
+                // ledger yet, so this deliberately mirrors total net earnings.
+                .availableBalance(net(grossEarnings, tutorShare))
                 .recentContracts(allContracts.stream().limit(10).map(this::toContractResponse).collect(Collectors.toList()))
                 .build();
+    }
+
+    private BigDecimal net(BigDecimal gross, BigDecimal tutorShare) {
+        return gross.multiply(tutorShare).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    // ─────────────────────────────────────────────
+    // CLASS DELIVERY (Sessions & Meeting Links)
+    // ─────────────────────────────────────────────
+
+    public List<SessionResponse> getStudentSessions(UUID studentId) {
+        User student = userRepository.findById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        return expandToSessions(contractRepository.findByStudentOrderByCreatedAtDesc(student));
+    }
+
+    public List<SessionResponse> getTutorSessions(UUID tutorId) {
+        User tutor = getTutor(tutorId);
+        return expandToSessions(contractRepository.findByTutorOrderByCreatedAtDesc(tutor));
+    }
+
+    /**
+     * A contract stores a recurring weekly pattern ("every Tuesday 17:00") plus a
+     * start and end date. Students and tutors need concrete dated classes, so walk
+     * each schedule week by week across the contract's lifetime.
+     */
+    private List<SessionResponse> expandToSessions(List<MonthlyContract> contracts) {
+        List<SessionResponse> sessions = new ArrayList<>();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+
+        for (MonthlyContract contract : contracts) {
+            if (contract.getStatus() != MonthlyContract.ContractStatus.ACTIVE
+                    && contract.getStatus() != MonthlyContract.ContractStatus.COMPLETED) {
+                continue;
+            }
+
+            for (ContractSchedule schedule : contract.getSchedules()) {
+                LocalDate date = contract.getStartDate()
+                        .with(java.time.temporal.TemporalAdjusters.nextOrSame(schedule.getDayOfWeek()));
+
+                while (!date.isAfter(contract.getEndDate())) {
+                    boolean past = date.atTime(schedule.getEndTime()).isBefore(now);
+
+                    sessions.add(SessionResponse.builder()
+                            .bookingId(syntheticSessionId(contract.getId(), date, schedule.getStartTime()))
+                            .contractId(contract.getId())
+                            .tutorId(contract.getTutor().getId())
+                            .tutorName(fullName(contract.getTutor()))
+                            .studentId(contract.getStudent().getId())
+                            .studentName(fullName(contract.getStudent()))
+                            .subject(contract.getSubject())
+                            .slotDate(date)
+                            .startTime(schedule.getStartTime())
+                            .endTime(schedule.getEndTime())
+                            .status(past ? "COMPLETED" : "UPCOMING")
+                            .meetingLink(contract.getMeetingLink())
+                            .meetingPassword(contract.getMeetingPassword())
+                            .createdAt(contract.getCreatedAt())
+                            .build());
+
+                    date = date.plusWeeks(1);
+                }
+            }
+        }
+
+        sessions.sort(java.util.Comparator
+                .comparing(SessionResponse::getSlotDate)
+                .thenComparing(SessionResponse::getStartTime));
+        return sessions;
+    }
+
+    /** Sessions are derived, not stored, so give each a stable id the UI can key on. */
+    private UUID syntheticSessionId(UUID contractId, LocalDate date, java.time.LocalTime startTime) {
+        return UUID.nameUUIDFromBytes(
+                (contractId + "|" + date + "|" + startTime).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Transactional
+    public MonthlyContractResponse setMeetingLink(UUID tutorId, UUID contractId, String meetingLink,
+            String meetingPassword) {
+        MonthlyContract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new ResourceNotFoundException("Contract not found"));
+
+        if (!contract.getTutor().getId().equals(tutorId)) {
+            throw new IllegalStateException("You are not authorized to update this contract");
+        }
+
+        String trimmedLink = meetingLink == null || meetingLink.isBlank() ? null : meetingLink.trim();
+        if (trimmedLink != null && !trimmedLink.startsWith("http://") && !trimmedLink.startsWith("https://")) {
+            throw new IllegalArgumentException("Meeting link must start with http:// or https://");
+        }
+
+        contract.setMeetingLink(trimmedLink);
+        contract.setMeetingPassword(
+                meetingPassword == null || meetingPassword.isBlank() ? null : meetingPassword.trim());
+        contract = contractRepository.save(contract);
+
+        log.info("[CLASS LINK] Tutor {} set meeting link on contract {}", tutorId, contractId);
+        return toContractResponse(contract);
+    }
+
+    private String fullName(User user) {
+        return (user.getFirstName() + " " + (user.getLastName() != null ? user.getLastName() : "")).trim();
     }
 
     @Transactional
@@ -341,6 +547,8 @@ public class BookingSystemService {
                 .startDate(c.getStartDate())
                 .endDate(c.getEndDate())
                 .razorpayOrderId(c.getRazorpayOrderId())
+                .meetingLink(c.getMeetingLink())
+                .meetingPassword(c.getMeetingPassword())
                 .createdAt(c.getCreatedAt())
                 .schedules(c.getSchedules().stream()
                         .map(s -> MonthlyContractResponse.ScheduleItem.builder()

@@ -49,6 +49,18 @@ public class User {
     @Builder.Default
     private boolean isBlocked = false;
 
+    @Column(name = "notify_sessions", nullable = false)
+    @Builder.Default
+    private boolean notifySessions = true;
+
+    @Column(name = "notify_messages", nullable = false)
+    @Builder.Default
+    private boolean notifyMessages = true;
+
+    @Column(name = "notify_marketing", nullable = false)
+    @Builder.Default
+    private boolean notifyMarketing = false;
+
     @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
     private TutorProfile tutorProfile;
 

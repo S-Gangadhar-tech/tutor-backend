@@ -14,6 +14,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -60,6 +61,19 @@ public class BookingController {
 
     // ── STUDENT: Book & Pay ──────────────────────────────────────
 
+    /**
+     * Tells the client which gateway to use before it reaches the payment step.
+     * Lets the UI open a real Razorpay checkout in production while still working
+     * against the dummy provider locally, with no code difference between the two.
+     */
+    @GetMapping("/student/payment-config")
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
+    public ResponseEntity<ApiResponse<Map<String, String>>> getPaymentConfig() {
+        return ResponseEntity.ok(ApiResponse.success(
+                Map.of("provider", bookingSystemService.getPaymentProvider()),
+                "Payment configuration retrieved"));
+    }
+
     @PostMapping("/student/contracts/create-order")
     @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
     public ResponseEntity<ApiResponse<CreateOrderResponse>> createMonthlyContract(
@@ -69,6 +83,18 @@ public class BookingController {
         return ResponseEntity.ok(ApiResponse.success(
                 bookingSystemService.createMonthlyContractOrder(userDetails.getId(), request),
                 "Order created for monthly contract"));
+    }
+
+    /** Resume checkout for a contract left in PENDING_PAYMENT. */
+    @PostMapping("/student/contracts/{id}/retry-payment")
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
+    public ResponseEntity<ApiResponse<CreateOrderResponse>> retryPayment(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID id) {
+
+        return ResponseEntity.ok(ApiResponse.success(
+                bookingSystemService.retryPayment(userDetails.getId(), id),
+                "Payment order recreated"));
     }
 
     @PostMapping("/student/contracts/verify")
@@ -102,6 +128,45 @@ public class BookingController {
         return ResponseEntity.ok(ApiResponse.success(
                 bookingSystemService.getTutorContracts(userDetails.getId()),
                 "Tutor contracts retrieved"));
+    }
+
+    // ── CLASS DELIVERY: Dated sessions & meeting links ───────────
+
+    /**
+     * Upcoming and past classes for the signed-in student, expanded from the
+     * recurring weekly schedule of every ACTIVE/COMPLETED contract.
+     */
+    @GetMapping("/student/bookings")
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'STUDENT')")
+    public ResponseEntity<ApiResponse<List<SessionResponse>>> getStudentSessions(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+
+        return ResponseEntity.ok(ApiResponse.success(
+                bookingSystemService.getStudentSessions(userDetails.getId()),
+                "Student sessions retrieved"));
+    }
+
+    @GetMapping("/tutor/sessions")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ResponseEntity<ApiResponse<List<SessionResponse>>> getTutorSessions(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+
+        return ResponseEntity.ok(ApiResponse.success(
+                bookingSystemService.getTutorSessions(userDetails.getId()),
+                "Tutor sessions retrieved"));
+    }
+
+    @PutMapping("/tutor/contracts/{id}/meeting-link")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ResponseEntity<ApiResponse<MonthlyContractResponse>> setMeetingLink(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID id,
+            @Valid @RequestBody MeetingLinkRequest request) {
+
+        return ResponseEntity.ok(ApiResponse.success(
+                bookingSystemService.setMeetingLink(userDetails.getId(), id,
+                        request.getMeetingLink(), request.getMeetingPassword()),
+                "Class link updated"));
     }
 
     @GetMapping("/tutor/earnings")

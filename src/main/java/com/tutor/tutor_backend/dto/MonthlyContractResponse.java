@@ -30,7 +30,10 @@ public class MonthlyContractResponse {
     private LocalDate endDate;
     
     private String razorpayOrderId;
-    
+
+    private String meetingLink;
+    private String meetingPassword;
+
     private List<ScheduleItem> schedules;
     private LocalDateTime createdAt;
 

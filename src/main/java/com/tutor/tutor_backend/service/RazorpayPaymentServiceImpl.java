@@ -30,12 +30,49 @@ public class RazorpayPaymentServiceImpl implements PaymentService {
     @Value("${razorpay.key.secret}")
     private String keySecret;
 
+    /** Set in the Razorpay dashboard when creating the webhook — NOT the API key secret. */
+    @Value("${razorpay.webhook.secret:}")
+    private String webhookSecret;
+
     private RazorpayClient razorpayClient;
 
     @PostConstruct
     public void init() throws RazorpayException {
+        // RazorpayClient accepts blank credentials without complaint, so an
+        // unconfigured deployment would boot cleanly and then fail with a 401 in
+        // front of the first paying customer. Refuse to start instead.
+        if (keyId == null || keyId.isBlank() || keySecret == null || keySecret.isBlank()) {
+            throw new IllegalStateException(
+                    "PAYMENT_PROVIDER is 'razorpay' but RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set. "
+                            + "Set both (rzp_test_… for testing, rzp_live_… for real payments), "
+                            + "or unset PAYMENT_PROVIDER to fall back to simulated payments.");
+        }
+
         this.razorpayClient = new RazorpayClient(keyId, keySecret);
-        log.info("✅ Razorpay client initialized with key: {}", keyId);
+
+        boolean liveMode = keyId.startsWith("rzp_live_");
+        log.info("✅ Razorpay initialised in {} MODE (key: {})",
+                liveMode ? "LIVE" : "TEST", maskKey(keyId));
+
+        if (liveMode) {
+            log.warn("⚠️  LIVE payment mode — real money will be charged.");
+        }
+
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            log.warn("⚠️  RAZORPAY_WEBHOOK_SECRET is not set. Contracts will activate only from the "
+                    + "browser callback, so a student who is charged and then loses their connection "
+                    + "will be left with an unactivated contract. Configure the webhook before going live.");
+        }
+    }
+
+    /** Key ids are semi-public, but there is no reason to print one in full. */
+    private String maskKey(String key) {
+        return key.length() <= 12 ? "****" : key.substring(0, 12) + "****";
+    }
+
+    @Override
+    public String getProviderName() {
+        return "razorpay";
     }
 
     @Override
@@ -69,6 +106,20 @@ public class RazorpayPaymentServiceImpl implements PaymentService {
         } catch (RazorpayException e) {
             log.error("[RAZORPAY] Failed to create order for booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Failed to create Razorpay order: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean verifyWebhookSignature(String payload, String signature) {
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            log.error("[RAZORPAY] Webhook received but RAZORPAY_WEBHOOK_SECRET is not set — rejecting");
+            return false;
+        }
+        try {
+            return Utils.verifyWebhookSignature(payload, signature, webhookSecret);
+        } catch (RazorpayException e) {
+            log.error("[RAZORPAY] Webhook signature verification failed: {}", e.getMessage());
+            return false;
         }
     }
 

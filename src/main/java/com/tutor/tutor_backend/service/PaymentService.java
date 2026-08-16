@@ -11,6 +11,16 @@ import java.util.UUID;
 public interface PaymentService {
 
     /**
+     * Identifies the active gateway so the frontend knows how to collect payment.
+     * "razorpay" → open the real hosted checkout.
+     * "dummy"    → no gateway is configured; the client simulates a successful capture.
+     *
+     * Swapping providers is a deployment concern, never a code change: set
+     * PAYMENT_PROVIDER=razorpay plus RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET.
+     */
+    String getProviderName();
+
+    /**
      * Create a payment order with the gateway.
      *
      * @param bookingId internal booking UUID
@@ -29,4 +39,18 @@ public interface PaymentService {
      * @return true if verified successfully
      */
     boolean verifyPayment(String orderId, String paymentId, String signature);
+
+    /**
+     * Verifies an inbound webhook really came from the gateway.
+     *
+     * <p>Defaults to rejecting, so a provider without webhook support can never
+     * have unauthenticated callbacks activate a contract.
+     *
+     * @param payload   the raw request body, exactly as received — re-serializing
+     *                  it would change the bytes and break the signature
+     * @param signature the signature header sent by the gateway
+     */
+    default boolean verifyWebhookSignature(String payload, String signature) {
+        return false;
+    }
 }
