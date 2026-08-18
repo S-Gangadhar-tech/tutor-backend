@@ -1,0 +1,59 @@
+name: Build image and deploy
+
+# Builds here rather than on the host: this runner has far more memory than a
+# free Render instance, and the Maven layer cache survives between runs.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A older push finishing after a newer one would deploy stale code.
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # GHCR rejects uppercase image names, and the org here is mixed case.
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Render pulls on demand, so a new image alone changes nothing until the
+      # service is told to redeploy. Skipped rather than failed when the secret
+      # is absent: the Render service cannot be created until an image exists,
+      # so the very first run of this workflow necessarily has no hook yet.
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL not set - image pushed, skipping deploy trigger."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK"
