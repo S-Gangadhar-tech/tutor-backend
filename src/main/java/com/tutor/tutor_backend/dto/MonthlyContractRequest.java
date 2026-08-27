@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -15,18 +16,16 @@ public class MonthlyContractRequest {
     @NotNull(message = "Tutor ID is required")
     private UUID tutorId;
 
-    @NotEmpty(message = "You must select at least one schedule slot")
-    private List<ScheduleItem> schedules;
+    private String durationType; // WEEK, TWO_WEEKS, MONTH, CUSTOM
 
-    @Data
-    public static class ScheduleItem {
-        @NotNull(message = "Day of week is required")
-        private DayOfWeek dayOfWeek;
+    @NotNull(message = "Start date is required")
+    private LocalDate startDate;
 
-        @NotNull(message = "Start time is required")
-        private LocalTime startTime;
+    @NotNull(message = "Hours per day is required")
+    private Integer hoursPerDay;
 
-        @NotNull(message = "End time is required")
-        private LocalTime endTime;
-    }
+    @NotNull(message = "Time slot is required")
+    private LocalTime timeSlot;
+
+    private List<LocalDate> expectedHolidays;
 }

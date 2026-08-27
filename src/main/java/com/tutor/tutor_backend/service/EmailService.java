@@ -129,6 +129,27 @@ public class EmailService {
     sendEmail(toEmail, subject, htmlContent);
   }
 
+  public void sendVerifyNowEmailToAdmins(String tutorEmail, String tutorName, String phoneNumber, String governmentIdUrl) {
+    String subject = "New Tutor Verification Request - " + tutorName;
+    String htmlContent = """
+        <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
+          <h2 style="color: #1a1a2e; margin-bottom: 8px;">New Verification Request</h2>
+          <p style="color: #555; font-size: 15px;">A tutor has requested immediate verification.</p>
+          <ul style="color: #555; font-size: 15px;">
+             <li><strong>Name:</strong> %s</li>
+             <li><strong>Email:</strong> %s</li>
+             <li><strong>Phone:</strong> %s</li>
+          </ul>
+          <p style="color: #555; font-size: 15px;"><strong>Government ID:</strong> <a href="%s" style="color: #4f46e5;">View Document</a></p>
+          <p style="color: #888; font-size: 13px;">Please verify this tutor offline and approve them in the admin panel.</p>
+        </div>
+        """
+        .formatted(tutorName, tutorEmail, phoneNumber != null ? phoneNumber : "N/A", governmentIdUrl);
+
+    sendEmail("vr4507@gmail.com", subject, htmlContent);
+    sendEmail("sgangadhar.tech@gmail.com", subject, htmlContent);
+  }
+
   private void sendEmail(String toEmail, String subject, String htmlContent) {
     try {
       HttpHeaders headers = new HttpHeaders();

@@ -77,6 +77,26 @@ public class TutorVerificationService {
         }
 
         @Transactional
+        public void triggerVerifyNowEmail(UUID tutorId, String governmentIdUrl) {
+                User tutor = userRepository.findById(tutorId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Tutor not found"));
+
+                if (tutor.getRole() != Role.TEACHER) {
+                        throw new IllegalStateException("User is not a tutor");
+                }
+
+                TutorProfile profile = tutorProfileRepository.findById(tutorId).orElse(new TutorProfile());
+
+                String fullName = tutor.getFirstName() + " " + (tutor.getLastName() != null ? tutor.getLastName() : "");
+                String phone = "N/A"; // Could fetch from profile if it exists, otherwise N/A
+
+                emailService.sendVerifyNowEmailToAdmins(tutor.getEmail(), fullName, phone, governmentIdUrl);
+
+                tutor.setVerificationStatus(TutorVerificationStatus.AWAITING_SLOT_ALLOCATION); // Or a new status like PENDING_ADMIN_REVIEW
+                userRepository.save(tutor);
+        }
+
+        @Transactional
         public void allocateSlots(SlotAllocationRequest request) {
                 User tutor = userRepository.findById(request.getTutorId())
                                 .orElseThrow(() -> new ResourceNotFoundException("Tutor not found"));

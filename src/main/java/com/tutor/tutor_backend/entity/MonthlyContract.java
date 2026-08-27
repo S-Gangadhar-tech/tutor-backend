@@ -41,6 +41,12 @@ public class MonthlyContract {
     @Column(name = "monthly_fee", nullable = false, precision = 10, scale = 2)
     private BigDecimal monthlyFee;
 
+    @Column(name = "duration_type")
+    private String durationType;
+
+    @Column(name = "expected_holidays", length = 1000)
+    private String expectedHolidays;
+
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)

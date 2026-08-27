@@ -26,7 +26,7 @@ public class TutorMarketplaceService {
 
     public Page<MarketplaceTutorResponse> searchTutors(String query, String subject, Pageable pageable) {
         Specification<TutorProfile> spec = Specification
-                .where((root, q, cb) -> cb.isNotNull(root.get("user").get("id")));
+                .where((root, q, cb) -> cb.equal(root.get("user").get("verificationStatus"), TutorVerificationStatus.VERIFIED));
 
         if (query != null && !query.isEmpty()) {
             spec = spec.and((root, q, cb) -> {

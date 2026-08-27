@@ -127,71 +127,69 @@ public class BookingSystemService {
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
         User tutor = getTutor(request.getTutorId());
 
-        if (request.getSchedules() == null || request.getSchedules().isEmpty()) {
-            throw new IllegalArgumentException("You must select at least one schedule.");
+        if (request.getStartDate() == null || request.getTimeSlot() == null || request.getHoursPerDay() == null) {
+            throw new IllegalArgumentException("Start date, time slot, and hours per day are required.");
         }
 
-        // 1. Validate Collisions
-        List<MonthlyContract> activeTutorContracts = contractRepository.findByTutorAndStatus(tutor, MonthlyContract.ContractStatus.ACTIVE);
-        List<MonthlyContract> activeStudentContracts = contractRepository.findByStudentAndStatus(student, MonthlyContract.ContractStatus.ACTIVE);
-        
-        for (MonthlyContractRequest.ScheduleItem reqSch : request.getSchedules()) {
-            // Check Tutor Collision
-            for (MonthlyContract c : activeTutorContracts) {
-                for (ContractSchedule sch : c.getSchedules()) {
-                    if (sch.getDayOfWeek() == reqSch.getDayOfWeek() && sch.getStartTime().equals(reqSch.getStartTime())) {
-                        throw new IllegalStateException("Tutor is already booked on " + reqSch.getDayOfWeek() + " at " + reqSch.getStartTime());
-                    }
-                }
+        // Determine total class days required based on duration
+        int requiredClassDays = 30; // default MONTH
+        if ("WEEK".equalsIgnoreCase(request.getDurationType())) requiredClassDays = 7;
+        else if ("TWO_WEEKS".equalsIgnoreCase(request.getDurationType())) requiredClassDays = 14;
+        else if ("CUSTOM".equalsIgnoreCase(request.getDurationType())) requiredClassDays = 30; // Assuming 30 for custom max
+
+        List<LocalDate> expectedHolidays = request.getExpectedHolidays() != null ? request.getExpectedHolidays() : new ArrayList<>();
+
+        // Calculate end date by skipping holidays
+        LocalDate currentDate = request.getStartDate();
+        int daysCount = 0;
+        while (daysCount < requiredClassDays) {
+            if (!expectedHolidays.contains(currentDate)) {
+                daysCount++;
             }
-            // Check Student Collision
-            for (MonthlyContract c : activeStudentContracts) {
-                for (ContractSchedule sch : c.getSchedules()) {
-                    if (sch.getDayOfWeek() == reqSch.getDayOfWeek() && sch.getStartTime().equals(reqSch.getStartTime())) {
-                        throw new IllegalStateException("You already have a class scheduled on " + reqSch.getDayOfWeek() + " at " + reqSch.getStartTime());
-                    }
-                }
+            if (daysCount < requiredClassDays) {
+                currentDate = currentDate.plusDays(1);
             }
         }
+        LocalDate endDate = currentDate;
 
-        // 2. Calculate Pricing (Sessions per week * 4 weeks * hourlyRate)
-        int sessionsPerWeek = request.getSchedules().size();
-        int totalSessions = sessionsPerWeek * 4;
-        
+        // Calculate Pricing
         TutorProfile tutorProfile = tutorProfileRepository.findById(tutor.getId()).orElse(null);
         BigDecimal hourlyRate = tutorProfile != null && tutorProfile.getHourlyRate() != null 
                 ? BigDecimal.valueOf(tutorProfile.getHourlyRate()) 
-                : BigDecimal.valueOf(500); // Default fallback
+                : BigDecimal.valueOf(500);
                 
-        BigDecimal totalMonthlyFee = hourlyRate.multiply(BigDecimal.valueOf(totalSessions));
+        BigDecimal totalFee = hourlyRate.multiply(BigDecimal.valueOf((long) requiredClassDays * request.getHoursPerDay()));
 
-        // 3. Create Pending Contract
-        LocalDate startDate = LocalDate.now();
-        LocalDate endDate = startDate.plusDays(30);
+        String holidaysStr = expectedHolidays.stream()
+                .map(LocalDate::toString)
+                .collect(Collectors.joining(","));
 
         MonthlyContract contract = MonthlyContract.builder()
                 .tutor(tutor)
                 .student(student)
-                .subject("Monthly Tuition")
-                .monthlyFee(totalMonthlyFee)
+                .subject(request.getDurationType() + " Tuition")
+                .monthlyFee(totalFee)
+                .durationType(request.getDurationType())
+                .expectedHolidays(holidaysStr)
                 .status(MonthlyContract.ContractStatus.PENDING_PAYMENT)
-                .startDate(startDate)
+                .startDate(request.getStartDate())
                 .endDate(endDate)
                 .build();
 
-        for (MonthlyContractRequest.ScheduleItem reqSch : request.getSchedules()) {
+        // Create schedule entries for all 7 days of the week, so it covers any day in the range
+        java.time.LocalTime endTime = request.getTimeSlot().plusHours(request.getHoursPerDay());
+        for (java.time.DayOfWeek day : java.time.DayOfWeek.values()) {
             ContractSchedule sch = ContractSchedule.builder()
-                    .dayOfWeek(reqSch.getDayOfWeek())
-                    .startTime(reqSch.getStartTime())
-                    .endTime(reqSch.getEndTime())
+                    .dayOfWeek(day)
+                    .startTime(request.getTimeSlot())
+                    .endTime(endTime)
                     .build();
             contract.addSchedule(sch);
         }
 
         contract = contractRepository.save(contract);
 
-        // 4. Generate Razorpay Order
-        Map<String, Object> orderDetails = paymentService.createOrder(contract.getId(), totalMonthlyFee, "INR");
+        Map<String, Object> orderDetails = paymentService.createOrder(contract.getId(), totalFee, "INR");
         contract.setRazorpayOrderId((String) orderDetails.get("orderId"));
         contractRepository.save(contract);
 
@@ -422,29 +420,38 @@ public class BookingSystemService {
                 continue;
             }
 
+            List<LocalDate> expectedHolidays = new ArrayList<>();
+            if (contract.getExpectedHolidays() != null && !contract.getExpectedHolidays().isEmpty()) {
+                for (String hd : contract.getExpectedHolidays().split(",")) {
+                    if (!hd.isBlank()) expectedHolidays.add(LocalDate.parse(hd.trim()));
+                }
+            }
+
             for (ContractSchedule schedule : contract.getSchedules()) {
                 LocalDate date = contract.getStartDate()
                         .with(java.time.temporal.TemporalAdjusters.nextOrSame(schedule.getDayOfWeek()));
 
                 while (!date.isAfter(contract.getEndDate())) {
-                    boolean past = date.atTime(schedule.getEndTime()).isBefore(now);
+                    if (!expectedHolidays.contains(date)) {
+                        boolean past = date.atTime(schedule.getEndTime()).isBefore(now);
 
-                    sessions.add(SessionResponse.builder()
-                            .bookingId(syntheticSessionId(contract.getId(), date, schedule.getStartTime()))
-                            .contractId(contract.getId())
-                            .tutorId(contract.getTutor().getId())
-                            .tutorName(fullName(contract.getTutor()))
-                            .studentId(contract.getStudent().getId())
-                            .studentName(fullName(contract.getStudent()))
-                            .subject(contract.getSubject())
-                            .slotDate(date)
-                            .startTime(schedule.getStartTime())
-                            .endTime(schedule.getEndTime())
-                            .status(past ? "COMPLETED" : "UPCOMING")
-                            .meetingLink(contract.getMeetingLink())
-                            .meetingPassword(contract.getMeetingPassword())
-                            .createdAt(contract.getCreatedAt())
-                            .build());
+                        sessions.add(SessionResponse.builder()
+                                .bookingId(syntheticSessionId(contract.getId(), date, schedule.getStartTime()))
+                                .contractId(contract.getId())
+                                .tutorId(contract.getTutor().getId())
+                                .tutorName(fullName(contract.getTutor()))
+                                .studentId(contract.getStudent().getId())
+                                .studentName(fullName(contract.getStudent()))
+                                .subject(contract.getSubject())
+                                .slotDate(date)
+                                .startTime(schedule.getStartTime())
+                                .endTime(schedule.getEndTime())
+                                .status(past ? "COMPLETED" : "UPCOMING")
+                                .meetingLink(contract.getMeetingLink())
+                                .meetingPassword(contract.getMeetingPassword())
+                                .createdAt(contract.getCreatedAt())
+                                .build());
+                    }
 
                     date = date.plusWeeks(1);
                 }

@@ -43,6 +43,16 @@ public class TutorVerificationController {
         return ResponseEntity.ok(ApiResponse.success("Onboarding details submitted successfully"));
     }
 
+    @PostMapping("/tutor/verify-now")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ResponseEntity<ApiResponse<String>> verifyNow(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody com.tutor.tutor_backend.dto.VerifyNowRequest request) {
+        
+        tutorVerificationService.triggerVerifyNowEmail(userDetails.getId(), request.getGovernmentIdUrl());
+        return ResponseEntity.ok(ApiResponse.success("Verification request sent successfully"));
+    }
+
     @GetMapping("/tutor/available-slots")
     @PreAuthorize("hasRole('TEACHER')")
     public ResponseEntity<ApiResponse<List<VerificationSlot>>> getAvailableSlots(
